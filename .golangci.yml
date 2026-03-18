@@ -191,7 +191,3 @@ issues:
 formatters:
   enable:
     - gofumpt
-  exclusions:
-    paths:
-      - design
-      - demos
