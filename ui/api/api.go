@@ -9,12 +9,13 @@ import (
 	"github.com/empijei/web-proxy/history"
 	"github.com/empijei/web-proxy/intercept"
 	l "github.com/empijei/web-proxy/log"
+	"github.com/empijei/web-proxy/repeater"
 	"github.com/empijei/web-proxy/scope"
 	"github.com/empijei/web-proxy/ui"
 )
 
-// Setup registers the API and CA download endpoints on the given mux.
-func Setup(ctx context.Context, mux srpc.Mux, r *history.Recorder, sm *scope.Manager, ie *intercept.Engine, caCertPEM []byte) {
+// Setup registers all API and CA download endpoints on the given mux.
+func Setup(ctx context.Context, mux srpc.Mux, r *history.Recorder, sm *scope.Manager, ie *intercept.Engine, rep *repeater.Service, caCertPEM []byte) {
 	if r != nil {
 		r.RegisterAPI(ctx, mux)
 	}
@@ -23,6 +24,9 @@ func Setup(ctx context.Context, mux srpc.Mux, r *history.Recorder, sm *scope.Man
 	}
 	if ie != nil {
 		ie.RegisterAPI(mux)
+	}
+	if rep != nil {
+		rep.RegisterAPI(mux)
 	}
 	if len(caCertPEM) > 0 {
 		mux.HandleFunc("GET "+ui.CACertPath, func(w http.ResponseWriter, _ *http.Request) {

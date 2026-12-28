@@ -67,15 +67,15 @@ Incremental, workable MVPs to evolve **Wapty** into a minimal Burp Suite replace
 **Outcome**: Send any captured request to Repeater, modify headers/body/target freely, replay it, inspect the response and timing, and step through send history.
 
 ### Backend (`repeater/`, `ui/`)
-- [ ] Implement `repeater/` engine to execute crafted raw HTTP requests against a target (`scheme`, `host`, `port`, TLS toggle, optional follow-redirects, timeout, elapsed duration measurement).
-- [ ] Persist Repeater tabs and per-tab send/receive history in SQLite via `sqlc`, linking back to the originating `RoundTripID` when cloned from History.
-- [ ] Optionally log replayed requests into `history` with `ProxyName = "wapty:repeater"` so all testing traffic stays searchable and auditable.
-- [ ] Expose `srpc` endpoints for managing Repeater tabs (create, list, rename, close, clone from `RoundTripID`) and sending requests.
+- [x] Implement `repeater/` engine to execute crafted raw HTTP requests against a target (`scheme`, `host`, `port`, TLS toggle, optional follow-redirects, timeout, elapsed duration measurement).
+- [x] Persist Repeater tabs and per-tab send/receive history in SQLite via `sqlc`, linking back to the originating `RoundTripID` when cloned from History.
+- [x] Optionally log replayed requests into `history` with `ProxyName = "wapty:repeater"` so all testing traffic stays searchable and auditable.
+- [x] Expose `srpc` endpoints for managing Repeater tabs (create, list, rename, close, clone from `RoundTripID`) and sending requests.
 
 ### Frontend (`ui/web-client/`)
-- [ ] Extend `wtk-tabs` to support closable/addable/renameable tabs (needed for multi-tab Repeater).
-- [ ] Add **Repeater** top-level tab: target bar (`scheme://host:port`), split `wtk-divider` with `wtk-http-editor` (request) and `wtk-http-viewer` (response + status/size/latency), Send button (`Ctrl+Enter`), and Back/Forward tab send history.
-- [ ] Add "Send to Repeater" action in HTTP History and Intercept views.
+- [x] Extend `wtk-tabs` to support closable/addable/renameable tabs (needed for multi-tab Repeater).
+- [x] Add **Repeater** top-level tab: target bar (`scheme://host:port`), split `wtk-divider` with `wtk-http-editor` (request) and `wtk-http-viewer` (response + status/size/latency), Send button (`Ctrl+Enter`), and Back/Forward tab send history.
+- [x] Add "Send to Repeater" action in HTTP History and Intercept views.
 
 ---
 

@@ -337,6 +337,17 @@ export class WaptyHistoryView extends LitElement {
     }
   }
 
+  private _sendToRepeater() {
+    if (this.selectedId === null) return;
+    this.dispatchEvent(
+      new CustomEvent<{ sourceRoundTripID: number }>('send-to-repeater', {
+        detail: { sourceRoundTripID: this.selectedId },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+  }
+
   render() {
     const rows = this._displayedRows;
     const sseStatus = this.sse?.status ?? 'idle';
@@ -404,6 +415,13 @@ export class WaptyHistoryView extends LitElement {
           ${this.searching ? 'Searching...' : 'Search'}
         </button>
         <button type="button" @click=${this._clearFilters}>Clear</button>
+        <button
+          type="button"
+          ?disabled=${this.selectedId === null}
+          @click=${this._sendToRepeater}
+        >
+          Send to Repeater
+        </button>
 
         <div class="status-pill">
           <span class="dot ${sseStatus}"></span>

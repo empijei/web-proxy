@@ -16,3 +16,11 @@ sql:
         package: "scopedb"
         out: "scope/internal/scopedb"
         emit_empty_slices: true
+  - engine: "sqlite"
+    queries: "repeater/internal/repeaterdb/queries.sql"
+    schema: "repeater/internal/repeaterdb/schema.sql"
+    gen:
+      go:
+        package: "repeaterdb"
+        out: "repeater/internal/repeaterdb"
+        emit_empty_slices: true

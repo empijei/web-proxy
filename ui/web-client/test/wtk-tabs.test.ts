@@ -79,4 +79,60 @@ describe('WTKTabs', () => {
   it('passes the a11y audit', async () => {
     await expect(element).shadowDom.to.be.accessible();
   });
+
+  it('supports addable, closable, and renameable tabs and passes a11y audit', async () => {
+    const editable = await fixture<WTKTabs>(html`
+      <wtk-tabs
+        .tabs="${testTabsData}"
+        .addable=${true}
+        .closable=${true}
+        .renameable=${true}
+      ></wtk-tabs>
+    `);
+
+    let added = 0;
+    const closed: number[] = [];
+    const renamed: Array<{ index: number; label: string }> = [];
+    editable.addEventListener('tab-add', () => {
+      added += 1;
+    });
+    editable.addEventListener('tab-close', e => {
+      closed.push((e as CustomEvent<{ index: number }>).detail.index);
+    });
+    editable.addEventListener('tab-rename', e => {
+      renamed.push(
+        (e as CustomEvent<{ index: number; label: string }>).detail,
+      );
+    });
+
+    (
+      editable.shadowRoot!.querySelector(
+        'button[aria-label="New tab"]',
+      ) as HTMLButtonElement
+    ).click();
+    (
+      editable.shadowRoot!.querySelector(
+        'button[aria-label="Close active tab"]',
+      ) as HTMLButtonElement
+    ).click();
+    (
+      editable.shadowRoot!.querySelector(
+        'button[aria-label="Rename active tab"]',
+      ) as HTMLButtonElement
+    ).click();
+    await editable.updateComplete;
+
+    const input = editable.shadowRoot!.querySelector(
+      'input[aria-label="Rename tab"]',
+    ) as HTMLInputElement;
+    input.value = 'Renamed Tab';
+    input.dispatchEvent(new Event('input'));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    await editable.updateComplete;
+
+    expect(added).to.equal(1);
+    expect(closed).to.deep.equal([0]);
+    expect(renamed).to.deep.equal([{ index: 0, label: 'Renamed Tab' }]);
+    await expect(editable).shadowDom.to.be.accessible();
+  });
 });

@@ -289,6 +289,52 @@ func (r *Recorder) Stop() {
 	close(r.close)
 }
 
+// RecordExternal persists a completed non-proxy roundtrip (e.g. from Repeater
+// or an AI agent) into SQLite history and emits it to live Events() subscribers.
+func (r *Recorder) RecordExternal(ctx context.Context, meta ui.HistoryMetadataResponse, rawReq, rawResp string) error {
+	if meta.StartedAt.IsZero() {
+		meta.StartedAt = r.now()
+	}
+	id := int64(meta.ID) //nolint:gosec // If we have more than maxint64 requests we have bigger issues.
+
+	r.mu.Lock()
+	err := r.queries.InsertRequest(ctx, historydb.InsertRequestParams{
+		ID:              id,
+		Scheme:          meta.Scheme,
+		Host:            meta.Host,
+		Method:          meta.Method,
+		PathAndQuery:    meta.PathAndQuery,
+		StartedAt:       meta.StartedAt,
+		ProxyName:       meta.ProxyName,
+		OriginalRequest: rawReq,
+	})
+	if err == nil {
+		err = r.queries.UpdateResponse(ctx, historydb.UpdateResponseParams{
+			StatusCode:       int64(meta.StatusCode),
+			ContentType:      meta.ContentType,
+			OriginalResponse: rawResp,
+			ID:               id,
+		})
+	}
+	r.mu.Unlock()
+	if err != nil {
+		return fmt.Errorf("record external history entry %d: %w", meta.ID, err)
+	}
+
+	if r.generateEvts.Load() {
+		entry := Entry{
+			Metadata:         meta,
+			originalRequest:  rawReq,
+			originalResponse: rawResp,
+		}
+		select {
+		case r.evt <- entry:
+		case <-r.close:
+		}
+	}
+	return nil
+}
+
 func (r *Recorder) onReq(ri proxy.RequestInterceptor) proxy.RequestInterceptor {
 	return func(rt *proxy.RoundTrip, req *http.Request) *http.Response {
 		r.mu.RLock()

@@ -17,6 +17,7 @@ import (
 	"github.com/empijei/web-proxy/intercept"
 	l "github.com/empijei/web-proxy/log"
 	"github.com/empijei/web-proxy/proxy"
+	"github.com/empijei/web-proxy/repeater"
 	"github.com/empijei/web-proxy/scope"
 	"github.com/empijei/web-proxy/ui"
 	"github.com/empijei/web-proxy/ui/api"
@@ -108,8 +109,15 @@ func Run(ctx context.Context, cfg Config) error {
 	p.Intercept(ie.MiddleWare())
 	p.Intercept(r.MiddleWare())
 
+	rep, err := repeater.NewService(ctx, db, r, func() ui.RoundTripID {
+		return p.NewRoundTrip().ID
+	})
+	if err != nil {
+		return fmt.Errorf("create repeater service: %w", err)
+	}
+
 	uiMux := http.NewServeMux()
-	api.Setup(ctx, uiMux, r, sm, ie, cert)
+	api.Setup(ctx, uiMux, r, sm, ie, rep, cert)
 	uiMux.Handle("/", ui.StaticHandler(cfg.DevUIDir))
 
 	var lc net.ListenConfig

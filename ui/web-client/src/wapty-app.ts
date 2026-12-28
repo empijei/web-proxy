@@ -4,16 +4,30 @@ import { customElement, property, state } from 'lit/decorators.js';
 import './wtk-tabs.js';
 import './wapty-history-view.js';
 import './wapty-intercept-view.js';
+import './wapty-repeater-view.js';
 import './wapty-scope-view.js';
-import type { TabData } from './wtk-tabs.js';
+import type { TabData, WTKTabs } from './wtk-tabs.js';
 import type { InterceptBadgeDetail } from './wapty-intercept-view.js';
+import type { WaptyRepeaterView } from './wapty-repeater-view.js';
 import type { ScopeChangeDetail } from './wapty-scope-view.js';
 import type { ScopeRule } from './model/scope-api.js';
 import { CA_CERT_PATH } from './model/history-api.js';
 
+interface SendToRepeaterDetail {
+  sourceRoundTripID?: number;
+  scheme?: string;
+  host?: string;
+  rawRequest?: string;
+  name?: string;
+}
+
+const REPEATER_TAB_INDEX = 2;
+
 @customElement('wapty-app')
 export class WaptyApp extends LitElement {
   @property({ type: Boolean }) autoConnect = true;
+
+  @state() private activeTabIndex = 0;
 
   @state() private pendingInterceptCount = 0;
 
@@ -91,6 +105,32 @@ export class WaptyApp extends LitElement {
     this.scopeRules = e.detail.rules;
   };
 
+  private _onTabChange = (e: CustomEvent<{ index: number }>) => {
+    // Only respond to events originating from the top-level wtk-tabs.
+    if (e.target === this.shadowRoot?.querySelector('wtk-tabs')) {
+      this.activeTabIndex = e.detail.index;
+    }
+  };
+
+  private _onSendToRepeater = async (e: CustomEvent<SendToRepeaterDetail>) => {
+    const d = e.detail;
+    this.activeTabIndex = REPEATER_TAB_INDEX;
+    await this.updateComplete;
+    const tabsEl = this.shadowRoot?.querySelector('wtk-tabs') as WTKTabs | null;
+    const repView = tabsEl?.shadowRoot?.querySelector(
+      'wapty-repeater-view',
+    ) as WaptyRepeaterView | null;
+    if (repView) {
+      await repView.openNewTab({
+        SourceRoundTripID: d.sourceRoundTripID,
+        Scheme: d.scheme,
+        Host: d.host,
+        RawRequest: d.rawRequest,
+        Name: d.name,
+      });
+    }
+  };
+
   render() {
     const tabs: TabData[] = [
       {
@@ -108,6 +148,13 @@ export class WaptyApp extends LitElement {
           html`<wapty-intercept-view
             .autoConnect=${this.autoConnect}
           ></wapty-intercept-view>`,
+      },
+      {
+        label: 'Repeater',
+        content: () =>
+          html`<wapty-repeater-view
+            .autoLoad=${this.autoConnect}
+          ></wapty-repeater-view>`,
       },
       {
         label: 'Target Scope',
@@ -135,9 +182,12 @@ export class WaptyApp extends LitElement {
       <main>
         <wtk-tabs
           .tabs=${tabs}
+          .activeIndex=${this.activeTabIndex}
           .keepAlive=${true}
+          @tab-change=${this._onTabChange}
           @pending-count-change=${this._onPendingCountChange}
           @scope-change=${this._onScopeChange}
+          @send-to-repeater=${this._onSendToRepeater}
         ></wtk-tabs>
       </main>
     `;

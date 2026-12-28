@@ -25,6 +25,7 @@ func OpenDB(ctx context.Context, dsn string) (*sql.DB, error) {
 
 	pragmas := []string{
 		fmt.Sprintf("PRAGMA busy_timeout = %d;", sqliteBusyTimeoutMS),
+		"PRAGMA foreign_keys = ON;",
 		"PRAGMA journal_mode = WAL;",
 		"PRAGMA synchronous = NORMAL;",
 	}

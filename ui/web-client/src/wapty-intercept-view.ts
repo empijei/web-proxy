@@ -428,6 +428,30 @@ export class WaptyInterceptView extends LitElement {
     }
   }
 
+  private _sendToRepeater() {
+    const item = this._selectedItem;
+    if (!item || item.Phase !== 'request') return;
+    this.dispatchEvent(
+      new CustomEvent<{
+        sourceRoundTripID: number;
+        scheme: string;
+        host: string;
+        rawRequest: string;
+        name: string;
+      }>('send-to-repeater', {
+        detail: {
+          sourceRoundTripID: item.RoundTripID,
+          scheme: item.Scheme,
+          host: item.Host,
+          rawRequest: this._editorValue,
+          name: `#${item.RoundTripID} ${item.Method} ${item.PathAndQuery.slice(0, 24)}`,
+        },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+  }
+
   render() {
     const st = this.interceptState;
     const item = this._selectedItem;
@@ -469,6 +493,14 @@ export class WaptyInterceptView extends LitElement {
           @click=${this._forwardAll}
         >
           Forward All (${st.Pending.length})
+        </button>
+        <button
+          type="button"
+          class="action-btn"
+          ?disabled=${!item || item.Phase !== 'request'}
+          @click=${this._sendToRepeater}
+        >
+          Send to Repeater
         </button>
 
         <label class="check">
