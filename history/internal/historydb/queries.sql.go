@@ -232,6 +232,72 @@ func (q *Queries) ListEntriesRange(ctx context.Context, arg ListEntriesRangePara
 	return items, nil
 }
 
+const listEntryMetadata = `-- name: ListEntryMetadata :many
+SELECT
+    id,
+    scheme,
+    host,
+    method,
+    path_and_query,
+    status_code,
+    content_type,
+    started_at,
+    proxy_name,
+    request_edited,
+    response_edited
+FROM history_entries
+ORDER BY id ASC
+`
+
+type ListEntryMetadataRow struct {
+	ID             int64
+	Scheme         string
+	Host           string
+	Method         string
+	PathAndQuery   string
+	StatusCode     int64
+	ContentType    string
+	StartedAt      time.Time
+	ProxyName      string
+	RequestEdited  bool
+	ResponseEdited bool
+}
+
+func (q *Queries) ListEntryMetadata(ctx context.Context) ([]ListEntryMetadataRow, error) {
+	rows, err := q.db.QueryContext(ctx, listEntryMetadata)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEntryMetadataRow{}
+	for rows.Next() {
+		var i ListEntryMetadataRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Scheme,
+			&i.Host,
+			&i.Method,
+			&i.PathAndQuery,
+			&i.StatusCode,
+			&i.ContentType,
+			&i.StartedAt,
+			&i.ProxyName,
+			&i.RequestEdited,
+			&i.ResponseEdited,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const searchMetadata = `-- name: SearchMetadata :many
 SELECT
     id,
@@ -247,19 +313,19 @@ SELECT
     response_edited
 FROM history_entries
 WHERE id > ?1
-  AND (CAST(?2 AS TEXT) = '' OR LOWER(host) LIKE '%' || LOWER(CAST(?2 AS TEXT)) || '%')
+  AND (CAST(?2 AS TEXT) = '' OR INSTR(LOWER(host), LOWER(CAST(?2 AS TEXT))) > 0)
   AND (CAST(?3 AS TEXT) = '' OR UPPER(method) = UPPER(CAST(?3 AS TEXT)))
   AND (CAST(?4 AS INTEGER) <= 0 OR status_code >= CAST(?4 AS INTEGER))
   AND (CAST(?5 AS INTEGER) <= 0 OR status_code <= CAST(?5 AS INTEGER))
-  AND (CAST(?6 AS TEXT) = '' OR LOWER(content_type) LIKE '%' || LOWER(CAST(?6 AS TEXT)) || '%')
+  AND (CAST(?6 AS TEXT) = '' OR INSTR(LOWER(content_type), LOWER(CAST(?6 AS TEXT))) > 0)
   AND (
       CAST(?7 AS TEXT) = ''
-      OR LOWER(host) LIKE '%' || LOWER(CAST(?7 AS TEXT)) || '%'
-      OR LOWER(path_and_query) LIKE '%' || LOWER(CAST(?7 AS TEXT)) || '%'
-      OR LOWER(original_request) LIKE '%' || LOWER(CAST(?7 AS TEXT)) || '%'
-      OR LOWER(edited_request) LIKE '%' || LOWER(CAST(?7 AS TEXT)) || '%'
-      OR LOWER(original_response) LIKE '%' || LOWER(CAST(?7 AS TEXT)) || '%'
-      OR LOWER(edited_response) LIKE '%' || LOWER(CAST(?7 AS TEXT)) || '%'
+      OR INSTR(LOWER(host), LOWER(CAST(?7 AS TEXT))) > 0
+      OR INSTR(LOWER(path_and_query), LOWER(CAST(?7 AS TEXT))) > 0
+      OR INSTR(LOWER(original_request), LOWER(CAST(?7 AS TEXT))) > 0
+      OR INSTR(LOWER(edited_request), LOWER(CAST(?7 AS TEXT))) > 0
+      OR INSTR(LOWER(original_response), LOWER(CAST(?7 AS TEXT))) > 0
+      OR INSTR(LOWER(edited_response), LOWER(CAST(?7 AS TEXT))) > 0
   )
 ORDER BY id ASC
 LIMIT ?8

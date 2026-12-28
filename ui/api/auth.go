@@ -8,8 +8,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/empijei/web-proxy/ui"
 )
@@ -20,9 +23,71 @@ const (
 	// AuthLogoutPath clears the HttpOnly browser session cookie.
 	AuthLogoutPath = ui.APIPath + "/auth/logout"
 
-	sessionCookieName = "wapty_session"
-	maxLoginBodyBytes = 4096
+	sessionCookieName    = "wapty_session"
+	maxLoginBodyBytes    = 4096
+	maxFailedLoginsPerIP = 10
+	loginFailureWindow   = time.Minute
+	maxTrackedLoginIPs   = 1024
 )
+
+type loginLimiter struct {
+	mu       sync.Mutex
+	failures map[string][]time.Time
+}
+
+func newLoginLimiter() *loginLimiter {
+	return &loginLimiter{failures: make(map[string][]time.Time)}
+}
+
+func clientIPKey(remoteAddr string) string {
+	if h, _, err := net.SplitHostPort(strings.TrimSpace(remoteAddr)); err == nil {
+		return h
+	}
+	return strings.TrimSpace(remoteAddr)
+}
+
+func (l *loginLimiter) allow(ip string) bool {
+	now := time.Now()
+	cutoff := now.Add(-loginFailureWindow)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	kept := l.failures[ip][:0]
+	for _, ts := range l.failures[ip] {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	if len(kept) == 0 {
+		delete(l.failures, ip)
+		return true
+	}
+	l.failures[ip] = kept
+	return len(kept) < maxFailedLoginsPerIP
+}
+
+func (l *loginLimiter) recordFailure(ip string) {
+	now := time.Now()
+	cutoff := now.Add(-loginFailureWindow)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.failures) >= maxTrackedLoginIPs {
+		for k, times := range l.failures {
+			if len(times) == 0 || !times[len(times)-1].After(cutoff) {
+				delete(l.failures, k)
+			}
+		}
+		if len(l.failures) >= maxTrackedLoginIPs {
+			clear(l.failures)
+		}
+	}
+	l.failures[ip] = append(l.failures[ip], now)
+}
+
+func (l *loginLimiter) reset(ip string) {
+	l.mu.Lock()
+	delete(l.failures, ip)
+	l.mu.Unlock()
+}
 
 func computeSessionCookie(secret []byte, token string) string {
 	mac := hmac.New(sha256.New, secret)
@@ -45,11 +110,12 @@ func WithAuth(token string, next http.Handler) http.Handler {
 		panic("generate session HMAC secret: " + err.Error())
 	}
 	wantCookie := []byte(computeSessionCookie(secret, trimmed))
+	limiter := newLoginLimiter()
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		if p == AuthLoginPath {
-			handleAuthLogin(w, r, wantToken, string(wantCookie))
+			handleAuthLogin(w, r, wantToken, string(wantCookie), limiter)
 			return
 		}
 		if p == AuthLogoutPath {
@@ -82,10 +148,16 @@ func buildSessionCookie(value string, maxAge int, isTLS bool) *http.Cookie {
 	}
 }
 
-func handleAuthLogin(w http.ResponseWriter, r *http.Request, wantToken []byte, cookieVal string) {
+func handleAuthLogin(w http.ResponseWriter, r *http.Request, wantToken []byte, cookieVal string, limiter *loginLimiter) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	ip := clientIPKey(r.RemoteAddr)
+	if !limiter.allow(ip) {
+		w.Header().Set("Retry-After", "60")
+		http.Error(w, "too many failed authentication attempts; try again later", http.StatusTooManyRequests)
 		return
 	}
 	got := extractBearerHeader(r)
@@ -100,10 +172,12 @@ func handleAuthLogin(w http.ResponseWriter, r *http.Request, wantToken []byte, c
 		}
 	}
 	if len(got) == 0 || subtle.ConstantTimeCompare([]byte(got), wantToken) != 1 {
+		limiter.recordFailure(ip)
 		w.Header().Set("WWW-Authenticate", `Bearer realm="wapty"`)
 		http.Error(w, "unauthorized: invalid bearer token", http.StatusUnauthorized)
 		return
 	}
+	limiter.reset(ip)
 	http.SetCookie(w, buildSessionCookie(cookieVal, 0, r.TLS != nil))
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")

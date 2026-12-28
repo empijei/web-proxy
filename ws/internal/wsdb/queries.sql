@@ -8,6 +8,6 @@ RETURNING *;
 
 -- name: ListWSMessages :many
 SELECT * FROM ws_messages
-WHERE (? = '' OR host LIKE '%' || ? || '%')
+WHERE (? = '' OR INSTR(LOWER(host), LOWER(?)) > 0)
 ORDER BY id ASC
 LIMIT ?;

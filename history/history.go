@@ -301,7 +301,7 @@ type sitemapAgg struct {
 	contentTypes map[string]struct{}
 }
 
-func (a *sitemapAgg) addRow(row historydb.HistoryEntry, rawQuery string) {
+func (a *sitemapAgg) addRow(row historydb.ListEntryMetadataRow, rawQuery string) {
 	a.ep.Count++
 	id := ui.RoundTripID(row.ID) //nolint:gosec // IDs are non-negative.
 	if id > a.ep.LastSeenID {
@@ -350,7 +350,7 @@ func (a *sitemapAgg) finalize() ui.SitemapEndpoint {
 
 // Sitemap returns a compact deduplicated endpoint summary grouped by (scheme, host, path).
 func (r *Recorder) Sitemap(ctx context.Context, req ui.HistorySitemapRequest) (ui.HistorySitemapResponse, error) {
-	rows, err := r.queries.ListEntries(ctx)
+	rows, err := r.queries.ListEntryMetadata(ctx)
 	if err != nil {
 		return ui.HistorySitemapResponse{}, fmt.Errorf("list entries for sitemap: %w", err)
 	}
@@ -527,9 +527,9 @@ func (r *Recorder) onReq(ri proxy.RequestInterceptor) proxy.RequestInterceptor {
 		recordInScopeOnly := r.recordInScopeOnly
 		r.mu.RUnlock()
 		if recordInScopeOnly != nil && recordInScopeOnly() && scopeCheck != nil {
-			host := req.Host
+			host := req.URL.Host
 			if host == "" {
-				host = req.URL.Host
+				host = req.Host
 			}
 			if !scopeCheck(req.URL.Scheme, host, req.URL.Path) {
 				skipRecordKey.Set(rt, true)

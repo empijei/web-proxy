@@ -38,11 +38,18 @@ func (p *Proxy) handleWebSocketProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	targetAddr := r.Host
-	if targetAddr == "" {
+	targetAddr := ""
+	if r.URL != nil && r.URL.Host != "" {
 		targetAddr = r.URL.Host
 	}
-	useTLS := strings.EqualFold(r.URL.Scheme, "https") || strings.EqualFold(r.URL.Scheme, "wss")
+	if targetAddr == "" {
+		targetAddr = r.Host
+	}
+	useTLS := r.URL != nil && (strings.EqualFold(r.URL.Scheme, "https") || strings.EqualFold(r.URL.Scheme, "wss"))
+	scheme := "ws"
+	if useTLS {
+		scheme = "wss"
+	}
 	if !strings.Contains(targetAddr, ":") {
 		if useTLS {
 			targetAddr += ":443"
@@ -50,38 +57,38 @@ func (p *Proxy) handleWebSocketProxy(w http.ResponseWriter, r *http.Request) {
 			targetAddr += ":80"
 		}
 	}
-	if p.isBlockedTarget(targetAddr) {
+	if p.blocker.IsBlockedAuthority(scheme, targetAddr) || p.blocker.IsBlockedAuthority(scheme, r.Host) {
 		http.Error(w, "forbidden: proxying WebSocket to Wapty's own control plane is blocked", http.StatusForbidden)
 		return
 	}
 
-	var d net.Dialer
-	d.Timeout = 10 * time.Second //nolint:mnd // Standard upstream dial timeout.
-	var (
-		upConn net.Conn
-		err    error
-	)
-	if useTLS {
-		serverName, _ := splitHostPortProxy(targetAddr)
-		tlsDialer := &tls.Dialer{
-			NetDialer: &d,
-			Config: &tls.Config{
-				ServerName:         serverName,
-				InsecureSkipVerify: true, //nolint:gosec // Pentesting proxy supports self-signed targets.
-			},
-		}
-		upConn, err = tlsDialer.DialContext(r.Context(), "tcp", targetAddr)
-	} else {
-		upConn, err = d.DialContext(r.Context(), "tcp", targetAddr)
-	}
+	d := &net.Dialer{Timeout: 10 * time.Second} //nolint:mnd // Standard upstream dial timeout.
+	guardedDial := p.blocker.DialContext(d)
+	rawConn, err := guardedDial(r.Context(), "tcp", targetAddr)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("dial websocket upstream %s: %v", targetAddr, err), http.StatusBadGateway)
 		return
 	}
+	upConn := rawConn
+	if useTLS {
+		serverName, _ := splitHostPortProxy(targetAddr)
+		tlsConn := tls.Client(rawConn, &tls.Config{
+			ServerName:         serverName,
+			InsecureSkipVerify: !p.shouldVerifyUpstreamTLS(), //nolint:gosec // Configurable via -verify-upstream-tls.
+		})
+		if err := tlsConn.HandshakeContext(r.Context()); err != nil {
+			_ = rawConn.Close()
+			http.Error(w, fmt.Sprintf("tls handshake websocket upstream %s: %v", targetAddr, err), http.StatusBadGateway)
+			return
+		}
+		upConn = tlsConn
+	}
 	defer func() { _ = upConn.Close() }()
 
-	// Rewrite absolute proxy URL into origin-form request for upstream server.
+	// Rewrite absolute proxy URL into origin-form request and strip proxy auth headers.
 	outReq := r.Clone(r.Context())
+	outReq.Header.Del("Proxy-Authorization")
+	outReq.Header.Del("Proxy-Connection")
 	outReq.RequestURI = ""
 	outReq.URL.Scheme = ""
 	outReq.URL.Host = ""
@@ -125,7 +132,7 @@ func (p *Proxy) handleWebSocketProxy(w http.ResponseWriter, r *http.Request) {
 	s2cPipeR, s2cPipeW := io.Pipe()
 
 	streamID := fmt.Sprintf("ws-%d", p.NewRoundTrip().ID)
-	obs := p.wsObserver
+	obs := p.getWSObserver()
 	var obsWG sync.WaitGroup
 	if obs != nil {
 		obsCtx := context.WithoutCancel(r.Context())

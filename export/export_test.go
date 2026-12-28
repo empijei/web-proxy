@@ -113,6 +113,7 @@ func TestBuildHARAndMarkdownReport(t *testing.T) {
 	_ = a.Do(col.CreateFinding(ctx, ui.FindingCreateRequest{
 		Title:       "Title Line 1\n## Injected Heading",
 		Severity:    "info",
+		Summary:     "Raw <script>alert(1)</script> and [click](javascript:alert(1))",
 		EvidenceIDs: []ui.RoundTripID{2},
 		Author:      "agent:test",
 	}))
@@ -120,4 +121,8 @@ func TestBuildHARAndMarkdownReport(t *testing.T) {
 	a.Is(true, strings.Contains(md2, "````http\n"))
 	a.Is(false, strings.Contains(md2, "Title Line 1\n## Injected Heading"))
 	a.Is(true, strings.Contains(md2, "Title Line 1 ## Injected Heading"))
+	a.Is(false, strings.Contains(md2, "<script>"))
+	a.Is(true, strings.Contains(md2, "&lt;script&gt;"))
+	a.Is(false, strings.Contains(md2, "](javascript:"))
+	a.Is(true, strings.Contains(md2, "](blocked:"))
 }

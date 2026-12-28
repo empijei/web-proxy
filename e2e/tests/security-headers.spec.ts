@@ -243,6 +243,10 @@ test.describe('Wapty Security Headers — Strict Nonce CSP, Trusted Types, COOP 
       // Session cookie must be HttpOnly (not visible to document.cookie).
       const visibleCookies = await page.evaluate(() => document.cookie);
       expect(visibleCookies).not.toContain('wapty_session');
+
+      // Clicking Lock logs out via POST /api/auth/logout and restores the 401 unlock banner.
+      await page.getByRole('button', { name: 'Lock session' }).click();
+      await expect(page.getByLabel('Bearer auth token')).toBeVisible();
     } finally {
       await authSession.stop();
     }

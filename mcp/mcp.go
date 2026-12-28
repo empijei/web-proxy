@@ -32,6 +32,7 @@ const (
 	serverName           = "wapty"
 	serverVersion        = "0.6.0"
 	defaultMaxBodyBytes  = 4096
+	maxToolBodyBytes     = 1024 * 1024
 	defaultSearchLimit   = 50
 	rpcErrParse          = -32700
 	rpcErrInvalidRequest = -32600
@@ -549,6 +550,9 @@ func (s *Server) toolGetEntry(ctx context.Context, args json.RawMessage) toolCal
 	if in.MaxBodyBytes <= 0 {
 		in.MaxBodyBytes = defaultMaxBodyBytes
 	}
+	if in.MaxBodyBytes > maxToolBodyBytes {
+		in.MaxBodyBytes = maxToolBodyBytes
+	}
 	entry, err := s.rec.Get(ctx, in.RoundTripID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -677,6 +681,15 @@ func (s *Server) toolSendToRepeater(ctx context.Context, args json.RawMessage) t
 	}
 	if err := json.Unmarshal(args, &in); err != nil {
 		return errResult(err)
+	}
+	if in.Host != "" {
+		authority := in.Host
+		if in.Port > 0 && !strings.Contains(authority, ":") {
+			authority = fmt.Sprintf("%s:%d", authority, in.Port)
+		}
+		if s.rep.IsBlockedAuthority(in.Scheme, authority) || (s.agent != nil && s.agent.IsBlockedAuthority(in.Scheme, authority)) {
+			return errResult(fmt.Errorf("target %s matches Wapty's own control plane and is blocked", authority))
+		}
 	}
 	tab, err := s.rep.CreateTab(ctx, ui.RepeaterCreateTabRequest{
 		SourceRoundTripID: in.SourceRoundTripID,

@@ -2,17 +2,23 @@
 package export
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/empijei/web-proxy/collab"
 	"github.com/empijei/web-proxy/history"
+	"github.com/empijei/web-proxy/ui"
 )
 
 const maxExcerptBytes = 1500
+
+var unsafeMDLinkSchemeRe = regexp.MustCompile(`(?i)\]\(\s*(javascript|vbscript|data):`)
 
 type harHeader struct {
 	Name  string `json:"name"`
@@ -88,79 +94,108 @@ func parseRawHeadersAndBody(raw string) (headers []harHeader, body string) {
 	return headers, b
 }
 
-// BuildHAR exports all recorded history entries in HAR 1.2 JSON format.
-func BuildHAR(ctx context.Context, rec *history.Recorder) ([]byte, error) {
-	entries, err := rec.GetAll(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("load history for HAR export: %w", err)
+func buildHAREntry(e history.Entry) harEntry {
+	rawReq := e.OriginalRequest()
+	if e.Metadata.RequestEdited && e.EditedRequest() != "" {
+		rawReq = e.EditedRequest()
+	}
+	rawResp := e.OriginalResponse()
+	if e.Metadata.ResponseEdited && e.EditedResponse() != "" {
+		rawResp = e.EditedResponse()
+	}
+	reqHdrs, reqBody := parseRawHeadersAndBody(rawReq)
+	respHdrs, respBody := parseRawHeadersAndBody(rawResp)
+
+	fullURL := fmt.Sprintf("%s://%s%s", e.Metadata.Scheme, e.Metadata.Host, e.Metadata.PathAndQuery)
+	hReq := harRequest{
+		Method:      e.Metadata.Method,
+		URL:         fullURL,
+		HTTPVersion: "HTTP/1.1",
+		Headers:     reqHdrs,
+		Cookies:     []any{},
+		QueryString: []any{},
+		HeadersSize: -1,
+		BodySize:    len(reqBody),
+	}
+	if reqBody != "" {
+		hReq.PostData = &harPostData{
+			MimeType: "text/plain",
+			Text:     reqBody,
+		}
 	}
 
-	harEntries := make([]harEntry, 0, len(entries))
-	for _, e := range entries {
-		rawReq := e.OriginalRequest()
-		if e.Metadata.RequestEdited && e.EditedRequest() != "" {
-			rawReq = e.EditedRequest()
-		}
-		rawResp := e.OriginalResponse()
-		if e.Metadata.ResponseEdited && e.EditedResponse() != "" {
-			rawResp = e.EditedResponse()
-		}
-		reqHdrs, reqBody := parseRawHeadersAndBody(rawReq)
-		respHdrs, respBody := parseRawHeadersAndBody(rawResp)
-
-		fullURL := fmt.Sprintf("%s://%s%s", e.Metadata.Scheme, e.Metadata.Host, e.Metadata.PathAndQuery)
-		hReq := harRequest{
-			Method:      e.Metadata.Method,
-			URL:         fullURL,
+	return harEntry{
+		StartedDateTime: e.Metadata.StartedAt.UTC().Format(time.RFC3339Nano),
+		Request:         hReq,
+		Response: harResponse{
+			Status:      e.Metadata.StatusCode,
 			HTTPVersion: "HTTP/1.1",
-			Headers:     reqHdrs,
+			Headers:     respHdrs,
 			Cookies:     []any{},
-			QueryString: []any{},
+			Content: harContent{
+				Size:     len(respBody),
+				MimeType: e.Metadata.ContentType,
+				Text:     respBody,
+			},
 			HeadersSize: -1,
-			BodySize:    len(reqBody),
-		}
-		if reqBody != "" {
-			hReq.PostData = &harPostData{
-				MimeType: "text/plain",
-				Text:     reqBody,
+			BodySize:    len(respBody),
+		},
+		Comment: fmt.Sprintf("RoundTripID=%d Proxy=%s", e.Metadata.ID, e.Metadata.ProxyName),
+	}
+}
+
+func writeHAREntries(ctx context.Context, w io.Writer, rec *history.Recorder, lastID ui.RoundTripID) error {
+	first := true
+	for e := range rec.GetUntil(ctx, lastID+1) {
+		if !first {
+			if _, err := io.WriteString(w, ","); err != nil {
+				return fmt.Errorf("write HAR separator: %w", err)
 			}
 		}
-
-		harEntries = append(harEntries, harEntry{
-			StartedDateTime: e.Metadata.StartedAt.UTC().Format(time.RFC3339Nano),
-			Request:         hReq,
-			Response: harResponse{
-				Status:      e.Metadata.StatusCode,
-				HTTPVersion: "HTTP/1.1",
-				Headers:     respHdrs,
-				Cookies:     []any{},
-				Content: harContent{
-					Size:     len(respBody),
-					MimeType: e.Metadata.ContentType,
-					Text:     respBody,
-				},
-				HeadersSize: -1,
-				BodySize:    len(respBody),
-			},
-			Comment: fmt.Sprintf("RoundTripID=%d Proxy=%s", e.Metadata.ID, e.Metadata.ProxyName),
-		})
+		first = false
+		b, err := json.MarshalIndent(buildHAREntry(e), "      ", "  ")
+		if err != nil {
+			return fmt.Errorf("marshal HAR entry %d: %w", e.Metadata.ID, err)
+		}
+		if _, err := io.WriteString(w, "\n      "); err != nil {
+			return fmt.Errorf("write HAR indent: %w", err)
+		}
+		if _, err := w.Write(b); err != nil {
+			return fmt.Errorf("write HAR entry %d: %w", e.Metadata.ID, err)
+		}
 	}
+	return nil
+}
 
-	doc := map[string]any{
-		"log": map[string]any{
-			"version": "1.2",
-			"creator": map[string]string{
-				"name":    "Wapty",
-				"version": "0.5.0",
-			},
-			"entries": harEntries,
-		},
-	}
-	b, err := json.MarshalIndent(doc, "", "  ")
+// WriteHAR streams all recorded history entries in HAR 1.2 JSON format directly to w
+// page-by-page without materializing the entire history database in memory.
+func WriteHAR(ctx context.Context, w io.Writer, rec *history.Recorder) error {
+	lastID, err := rec.LastID(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("marshal HAR: %w", err)
+		return fmt.Errorf("resolve last history ID for HAR export: %w", err)
 	}
-	return b, nil
+	const harPrefix = "{\n  \"log\": {\n    \"version\": \"1.2\",\n    \"creator\": {\n      \"name\": \"Wapty\",\n      \"version\": \"0.6.0\"\n    },\n    \"entries\": ["
+	if _, err := io.WriteString(w, harPrefix); err != nil {
+		return fmt.Errorf("write HAR header: %w", err)
+	}
+	if lastID > 0 {
+		if err := writeHAREntries(ctx, w, rec, lastID); err != nil {
+			return err
+		}
+	}
+	if _, err := io.WriteString(w, "\n    ]\n  }\n}\n"); err != nil {
+		return fmt.Errorf("write HAR footer: %w", err)
+	}
+	return nil
+}
+
+// BuildHAR exports all recorded history entries in HAR 1.2 JSON format.
+func BuildHAR(ctx context.Context, rec *history.Recorder) ([]byte, error) {
+	var buf bytes.Buffer
+	if err := WriteHAR(ctx, &buf, rec); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 func truncateExcerpt(s string) string {
@@ -218,6 +253,11 @@ func sanitizeSingleLine(s string) string {
 	return strings.TrimSpace(b.String())
 }
 
+func sanitizeMarkdownSummary(s string) string {
+	escaped := strings.NewReplacer("<", "&lt;", ">", "&gt;").Replace(s)
+	return unsafeMDLinkSchemeRe.ReplaceAllString(escaped, "](blocked:")
+}
+
 // BuildMarkdownReport generates a Markdown security assessment report from recorded Findings
 // along with raw HTTP request/response excerpts for linked evidence RoundTripIDs.
 func BuildMarkdownReport(ctx context.Context, rec *history.Recorder, col *collab.Service) (string, error) {
@@ -253,7 +293,7 @@ func BuildMarkdownReport(ctx context.Context, rec *history.Recorder, col *collab
 		fmt.Fprintf(&b, "- **Status**: `%s`\n", sanitizeSingleLine(f.Status))
 		fmt.Fprintf(&b, "- **Author**: `%s`\n", sanitizeSingleLine(f.Author))
 		if f.Summary != "" {
-			fmt.Fprintf(&b, "\n%s\n", f.Summary)
+			fmt.Fprintf(&b, "\n%s\n", sanitizeMarkdownSummary(f.Summary))
 		}
 		if f.ReproRequest != "" {
 			b.WriteString("\n#### Reproduction Request\n\n")

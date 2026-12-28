@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/empijei/srpc"
+	"github.com/empijei/web-proxy/netguard"
 	"github.com/empijei/web-proxy/scope"
 	"github.com/empijei/web-proxy/ui"
 )
@@ -68,11 +69,11 @@ type pendingRun struct {
 
 // Service runs parameterized fuzzing sweeps with concurrency, rate limits, and scope enforcement.
 type Service struct {
-	scope *scope.Manager
+	scope   *scope.Manager
+	blocker netguard.Blocker
 
-	mu                 sync.Mutex
-	blockedAuthorities []string
-	pending            map[string]pendingRun
+	mu      sync.Mutex
+	pending map[string]pendingRun
 }
 
 // NewService constructs a fuzzer Service optionally guarded by a scope Manager.
@@ -84,51 +85,9 @@ func NewService(sm *scope.Manager) *Service {
 }
 
 // SetBlockedAuthorities configures host:port listeners (e.g. Wapty's own UI/proxy) that
-// the fuzzer refuses to target.
+// the fuzzer refuses to target at both pre-check and dial-time IP resolution.
 func (s *Service) SetBlockedAuthorities(addrs ...string) {
-	s.mu.Lock()
-	s.blockedAuthorities = append([]string(nil), addrs...)
-	s.mu.Unlock()
-}
-
-func (s *Service) isBlockedAuthority(authority string) bool {
-	s.mu.Lock()
-	blocked := append([]string(nil), s.blockedAuthorities...)
-	s.mu.Unlock()
-	if len(blocked) == 0 || strings.TrimSpace(authority) == "" {
-		return false
-	}
-	targetHost, targetPort := splitHostPortLoose(authority)
-	targetLoopback := isLoopbackOrWildcard(targetHost)
-	for _, b := range blocked {
-		bh, bp := splitHostPortLoose(b)
-		if bp != "" && targetPort != "" && bp != targetPort {
-			continue
-		}
-		if strings.EqualFold(targetHost, bh) {
-			return true
-		}
-		if targetLoopback && isLoopbackOrWildcard(bh) && bp == targetPort {
-			return true
-		}
-	}
-	return false
-}
-
-func splitHostPortLoose(addr string) (host, port string) {
-	trimmed := strings.TrimSpace(addr)
-	if h, p, err := net.SplitHostPort(trimmed); err == nil {
-		return strings.Trim(h, "[]"), p
-	}
-	return strings.Trim(trimmed, "[]"), ""
-}
-
-func isLoopbackOrWildcard(host string) bool {
-	if strings.EqualFold(host, "localhost") || host == "0.0.0.0" || host == "::" {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && (ip.IsLoopback() || ip.IsUnspecified())
+	s.blocker.Set(addrs...)
 }
 
 // ResolvePayloads resolves the payload list for req (capped at maxPayloadsPerRun).
@@ -239,7 +198,7 @@ func (s *Service) executeOne(ctx context.Context, client *http.Client, scheme, a
 		return ui.FuzzerResult{Error: fmt.Sprintf("read body: %v", err)}
 	}
 
-	if s.isBlockedAuthority(authority) {
+	if s.blocker.IsBlockedAuthority(scheme, authority) {
 		return ui.FuzzerResult{Error: fmt.Sprintf("fuzz target %s://%s matches Wapty's own control plane and is blocked", scheme, authority)}
 	}
 	if enforceScope && s.scope != nil && !s.scope.InScopeStrict(scheme, authority, parsed.URL.Path) {
@@ -320,7 +279,7 @@ func (s *Service) prepareRun(req ui.FuzzerRunRequest) (scheme, authority string,
 		authority = net.JoinHostPort(host, strconv.Itoa(req.Port))
 	}
 
-	if s.isBlockedAuthority(authority) {
+	if s.blocker.IsBlockedAuthority(scheme, authority) {
 		return "", "", nil, 0, 0, &srpc.WireError{
 			Code: http.StatusForbidden,
 			Msg:  fmt.Sprintf("fuzz target %s://%s matches Wapty's own control plane and is blocked", scheme, authority),
@@ -426,6 +385,7 @@ func (s *Service) Run(ctx context.Context, req ui.FuzzerRunRequest) (<-chan ui.F
 		Timeout: defaultReqTimeout,
 		Transport: &http.Transport{
 			MaxIdleConnsPerHost: concurrency,
+			DialContext:         s.blocker.DialContext(&net.Dialer{Timeout: defaultReqTimeout}),
 			TLSClientConfig: &tls.Config{
 				InsecureSkipVerify: true, //nolint:gosec // Pentesting fuzzer supports self-signed targets.
 			},
@@ -440,7 +400,7 @@ func (s *Service) Run(ctx context.Context, req ui.FuzzerRunRequest) (<-chan ui.F
 			if len(via) >= maxRedirectHops {
 				return errors.New("stopped after 10 redirects")
 			}
-			if s.isBlockedAuthority(nextReq.URL.Host) {
+			if s.blocker.IsBlockedAuthority(nextReq.URL.Scheme, nextReq.URL.Host) {
 				return fmt.Errorf("redirect target %s matches Wapty's own control plane and is blocked", nextReq.URL.Host)
 			}
 			if req.EnforceScope && s.scope != nil && !s.scope.InScopeStrict(nextReq.URL.Scheme, nextReq.URL.Host, nextReq.URL.Path) {

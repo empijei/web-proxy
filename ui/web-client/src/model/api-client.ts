@@ -1,4 +1,5 @@
 const AUTH_LOGIN_PATH = '/api/auth/login';
+const AUTH_LOGOUT_PATH = '/api/auth/logout';
 const authRequiredListeners = new Set<() => void>();
 
 export class HTTPError extends Error {
@@ -29,6 +30,13 @@ export async function loginWithToken(token: string): Promise<void> {
       body.trim() || `HTTP ${resp.status} error`,
     );
   }
+}
+
+export async function logoutSession(): Promise<void> {
+  await fetch(AUTH_LOGOUT_PATH, {
+    method: 'POST',
+    credentials: 'same-origin',
+  });
 }
 
 export async function initAuthTokenFromURL(): Promise<boolean> {

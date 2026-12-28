@@ -3,9 +3,11 @@ package ws
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"iter"
+	"net/http"
 	"sync"
 	"time"
 
@@ -15,9 +17,12 @@ import (
 	"github.com/empijei/web-proxy/ws/internal/wsdb"
 )
 
+var errRecorderClosed = errors.New("websocket recorder closed")
+
 const (
-	defaultWSLimit = 500
-	subBufSize     = 64
+	defaultWSLimit    = 500
+	subBufSize        = 64
+	maxSSESubscribers = 64
 )
 
 // Recorder persists captured WebSocket frames in SQLite and streams them over SSE.
@@ -123,7 +128,7 @@ func (r *Recorder) List(ctx context.Context, req ui.WSListRequest) ([]ui.WSMessa
 	}
 	rows, err := r.queries.ListWSMessages(ctx, wsdb.ListWSMessagesParams{
 		Column1: req.Host,
-		Column2: sql.NullString{String: req.Host, Valid: true},
+		Lower:   req.Host,
 		Limit:   int64(limit),
 	})
 	if err != nil {
@@ -136,15 +141,21 @@ func (r *Recorder) List(ctx context.Context, req ui.WSListRequest) ([]ui.WSMessa
 	return out, nil
 }
 
-func (r *Recorder) subscribe() (chan ui.WSMessage, bool) {
+func (r *Recorder) subscribe() (chan ui.WSMessage, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
-		return nil, false
+		return nil, errRecorderClosed
+	}
+	if len(r.subs) >= maxSSESubscribers {
+		return nil, &srpc.WireError{
+			Code: http.StatusTooManyRequests,
+			Msg:  "too many concurrent WebSocket SSE subscribers",
+		}
 	}
 	ch := make(chan ui.WSMessage, subBufSize)
 	r.subs[ch] = struct{}{}
-	return ch, true
+	return ch, nil
 }
 
 func (r *Recorder) unsubscribe(ch chan ui.WSMessage) {
@@ -154,6 +165,47 @@ func (r *Recorder) unsubscribe(ch chan ui.WSMessage) {
 		delete(r.subs, ch)
 		close(ch)
 	}
+}
+
+func (r *Recorder) streamMessages(ctx context.Context, req ui.WSListRequest) (iter.Seq2[ui.WSMessage, error], error) {
+	ch, err := r.subscribe()
+	if errors.Is(err, errRecorderClosed) {
+		return func(func(ui.WSMessage, error) bool) {}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	existing, err := r.List(ctx, req)
+	if err != nil {
+		r.unsubscribe(ch)
+		return nil, err
+	}
+	return func(yield func(ui.WSMessage, error) bool) {
+		defer r.unsubscribe(ch)
+		var lastID int64
+		for _, m := range existing {
+			lastID = m.ID
+			if !yield(m, nil) {
+				return
+			}
+		}
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case m, open := <-ch:
+				if !open {
+					return
+				}
+				if m.ID <= lastID {
+					continue
+				}
+				if !yield(m, nil) {
+					return
+				}
+			}
+		}
+	}, nil
 }
 
 // RegisterAPI registers WebSocket list and live SSE stream endpoints on mux.
@@ -166,43 +218,7 @@ func (r *Recorder) RegisterAPI(mux srpc.Mux) {
 		return ui.WSListResponse{Messages: msgs}, nil
 	})
 
-	ui.WSMessagesEP.Register(mux, func(ctx context.Context, req ui.WSListRequest) (iter.Seq2[ui.WSMessage, error], error) {
-		ch, ok := r.subscribe()
-		if !ok {
-			return func(func(ui.WSMessage, error) bool) {}, nil
-		}
-		existing, err := r.List(ctx, req)
-		if err != nil {
-			r.unsubscribe(ch)
-			return nil, err
-		}
-		return func(yield func(ui.WSMessage, error) bool) {
-			defer r.unsubscribe(ch)
-			var lastID int64
-			for _, m := range existing {
-				lastID = m.ID
-				if !yield(m, nil) {
-					return
-				}
-			}
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case m, open := <-ch:
-					if !open {
-						return
-					}
-					if m.ID <= lastID {
-						continue
-					}
-					if !yield(m, nil) {
-						return
-					}
-				}
-			}
-		}, nil
-	})
+	ui.WSMessagesEP.Register(mux, r.streamMessages)
 }
 
 func toUIMessage(row wsdb.WsMessage) ui.WSMessage {

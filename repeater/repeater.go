@@ -19,6 +19,7 @@ import (
 
 	"github.com/empijei/srpc"
 	"github.com/empijei/web-proxy/history"
+	"github.com/empijei/web-proxy/netguard"
 	"github.com/empijei/web-proxy/repeater/internal/repeaterdb"
 	"github.com/empijei/web-proxy/ui"
 )
@@ -37,6 +38,18 @@ type Service struct {
 	rec     *history.Recorder
 	allocID func() ui.RoundTripID
 	now     func() time.Time
+	blocker netguard.Blocker
+}
+
+// SetBlockedAuthorities configures host:port listeners (e.g. Wapty's own UI server)
+// that Repeater refuses to send requests to.
+func (s *Service) SetBlockedAuthorities(addrs ...string) {
+	s.blocker.Set(addrs...)
+}
+
+// IsBlockedAuthority reports whether (scheme, authority) targets a blocked control-plane listener.
+func (s *Service) IsBlockedAuthority(scheme, authority string) bool {
+	return s.blocker.IsBlockedAuthority(scheme, authority)
 }
 
 // NewService initializes the Repeater SQLite schema on db and returns a Service.
@@ -387,6 +400,12 @@ func (s *Service) Send(ctx context.Context, req ui.RepeaterSendRequest) (ui.Repe
 	}
 
 	authority := targetAuthority(host, port)
+	if s.blocker.IsBlockedAuthority(scheme, authority) {
+		return ui.RepeaterSendResponse{}, &srpc.WireError{
+			Code: http.StatusForbidden,
+			Msg:  fmt.Sprintf("target %s://%s matches Wapty's own control plane and is blocked", scheme, authority),
+		}
+	}
 	parsed.URL.Scheme = scheme
 	parsed.URL.Host = authority
 	parsed.RequestURI = ""
@@ -417,6 +436,7 @@ func (s *Service) Send(ctx context.Context, req ui.RepeaterSendRequest) (ui.Repe
 	client := &http.Client{
 		Timeout: timeout,
 		Transport: &http.Transport{
+			DialContext: s.blocker.DialContext(&net.Dialer{Timeout: timeout}),
 			TLSClientConfig: &tls.Config{
 				InsecureSkipVerify: true, //nolint:gosec // Pentesting repeater intentionally supports self-signed targets.
 			},
@@ -426,6 +446,16 @@ func (s *Service) Send(ctx context.Context, req ui.RepeaterSendRequest) (ui.Repe
 	if !req.FollowRedirects {
 		client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
+		}
+	} else {
+		client.CheckRedirect = func(nextReq *http.Request, via []*http.Request) error {
+			if len(via) >= 10 { //nolint:mnd // Standard redirect hop limit.
+				return errors.New("stopped after 10 redirects")
+			}
+			if s.blocker.IsBlockedAuthority(nextReq.URL.Scheme, nextReq.URL.Host) {
+				return fmt.Errorf("redirect target %s matches Wapty's own control plane and is blocked", nextReq.URL.Host)
+			}
+			return nil
 		}
 	}
 

@@ -21,6 +21,7 @@ import (
 	"github.com/empijei/srpc"
 	"github.com/empijei/web-proxy/history"
 	"github.com/empijei/web-proxy/intercept"
+	"github.com/empijei/web-proxy/netguard"
 	"github.com/empijei/web-proxy/scope"
 	"github.com/empijei/web-proxy/ui"
 )
@@ -28,6 +29,7 @@ import (
 const (
 	defaultMaxReqPerMin     = 60
 	defaultMaxResponseBytes = 4096
+	maxAgentResponseBytes   = 1024 * 1024
 	maxReplayBodyBytes      = 16 * 1024 * 1024
 	maxRedirectHops         = 10
 	defaultReplayTimeout    = 15 * time.Second
@@ -41,11 +43,11 @@ type Service struct {
 	inter   *intercept.Engine
 	allocID func() ui.RoundTripID
 	now     func() time.Time
+	blocker netguard.Blocker
 
-	mu                 sync.Mutex
-	guardrails         ui.AgentGuardrails
-	reqTimes           []time.Time
-	blockedAuthorities []string
+	mu         sync.Mutex
+	guardrails ui.AgentGuardrails
+	reqTimes   []time.Time
 }
 
 // NewService constructs an agent Service with safe default guardrails
@@ -85,56 +87,14 @@ func (s *Service) SetGuardrails(g ui.AgentGuardrails) ui.AgentGuardrails {
 }
 
 // SetBlockedAuthorities configures host:port listeners (such as Wapty's own UI and proxy servers)
-// that AI agents are never permitted to target, preventing self-SSRF control-plane escalation.
+// that AI agents are never permitted to target, enforced at both pre-check and dial-time IP resolution.
 func (s *Service) SetBlockedAuthorities(addrs ...string) {
-	s.mu.Lock()
-	s.blockedAuthorities = append([]string(nil), addrs...)
-	s.mu.Unlock()
+	s.blocker.Set(addrs...)
 }
 
-// IsBlockedAuthority reports whether authority targets one of the blocked control-plane listeners.
-func (s *Service) IsBlockedAuthority(authority string) bool {
-	s.mu.Lock()
-	blocked := append([]string(nil), s.blockedAuthorities...)
-	s.mu.Unlock()
-	return matchesBlockedAuthority(authority, blocked)
-}
-
-func matchesBlockedAuthority(authority string, blocked []string) bool {
-	if len(blocked) == 0 || strings.TrimSpace(authority) == "" {
-		return false
-	}
-	targetHost, targetPort := splitHostPortLoose(authority)
-	targetLoopback := isLoopbackOrWildcard(targetHost)
-	for _, b := range blocked {
-		bh, bp := splitHostPortLoose(b)
-		if bp != "" && targetPort != "" && bp != targetPort {
-			continue
-		}
-		if strings.EqualFold(targetHost, bh) {
-			return true
-		}
-		if targetLoopback && isLoopbackOrWildcard(bh) && bp == targetPort {
-			return true
-		}
-	}
-	return false
-}
-
-func splitHostPortLoose(addr string) (host, port string) {
-	trimmed := strings.TrimSpace(addr)
-	if h, p, err := net.SplitHostPort(trimmed); err == nil {
-		return strings.Trim(h, "[]"), p
-	}
-	return strings.Trim(trimmed, "[]"), ""
-}
-
-func isLoopbackOrWildcard(host string) bool {
-	if strings.EqualFold(host, "localhost") || host == "0.0.0.0" || host == "::" {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && (ip.IsLoopback() || ip.IsUnspecified())
+// IsBlockedAuthority reports whether (scheme, authority) targets one of the blocked control-plane listeners.
+func (s *Service) IsBlockedAuthority(scheme, authority string) bool {
+	return s.blocker.IsBlockedAuthority(scheme, authority)
 }
 
 // CheckRateLimitN reserves n request slots against the configured MaxRequestsPerMin guardrail.
@@ -346,6 +306,7 @@ func (s *Service) newReplayClient(req ui.AgentReplayRequest, g ui.AgentGuardrail
 	client := &http.Client{
 		Timeout: defaultReplayTimeout,
 		Transport: &http.Transport{
+			DialContext: s.blocker.DialContext(&net.Dialer{Timeout: defaultReplayTimeout}),
 			TLSClientConfig: &tls.Config{
 				InsecureSkipVerify: true, //nolint:gosec // Pentesting replay supports self-signed targets.
 			},
@@ -361,7 +322,7 @@ func (s *Service) newReplayClient(req ui.AgentReplayRequest, g ui.AgentGuardrail
 		if len(via) >= maxRedirectHops {
 			return errors.New("stopped after 10 redirects")
 		}
-		if s.IsBlockedAuthority(nextReq.URL.Host) {
+		if s.IsBlockedAuthority(nextReq.URL.Scheme, nextReq.URL.Host) {
 			return fmt.Errorf("redirect target %s matches Wapty's own control plane and is blocked", nextReq.URL.Host)
 		}
 		if g.EnforceScope && s.scope != nil && !s.scope.InScopeStrict(nextReq.URL.Scheme, nextReq.URL.Host, nextReq.URL.Path) {
@@ -388,7 +349,7 @@ func (s *Service) Replay(ctx context.Context, req ui.AgentReplayRequest) (ui.Age
 		return ui.AgentReplayResponse{}, err
 	}
 
-	if s.IsBlockedAuthority(authority) {
+	if s.IsBlockedAuthority(scheme, authority) {
 		return ui.AgentReplayResponse{}, &srpc.WireError{
 			Code: http.StatusForbidden,
 			Msg:  fmt.Sprintf("target %s://%s matches Wapty's own control plane and is blocked", scheme, authority),
@@ -506,6 +467,9 @@ func (s *Service) Replay(ctx context.Context, req ui.AgentReplayRequest) (ui.Age
 	maxBytes := req.MaxResponseBytes
 	if maxBytes <= 0 {
 		maxBytes = defaultMaxResponseBytes
+	}
+	if maxBytes > maxAgentResponseBytes {
+		maxBytes = maxAgentResponseBytes
 	}
 	truncated := false
 	bodyOut := string(respBody)

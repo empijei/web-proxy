@@ -109,7 +109,12 @@ func runBrowser(ctx context.Context, args []string) error {
 				bin = "google-chrome"
 			}
 		}
-		fmt.Printf("%s %s\n", bin, strings.Join(chromeArgs, " "))
+		quoted := make([]string, 0, len(chromeArgs)+1)
+		quoted = append(quoted, shellQuote(bin))
+		for _, a := range chromeArgs {
+			quoted = append(quoted, shellQuote(a))
+		}
+		fmt.Println(strings.Join(quoted, " "))
 		_ = os.RemoveAll(profileDir)
 		return nil
 	}
@@ -125,4 +130,8 @@ func runBrowser(ctx context.Context, args []string) error {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

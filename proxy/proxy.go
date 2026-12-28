@@ -15,6 +15,7 @@ import (
 
 	"github.com/elazarl/goproxy"
 	l "github.com/empijei/web-proxy/log"
+	"github.com/empijei/web-proxy/netguard"
 	"github.com/empijei/web-proxy/ui"
 )
 
@@ -23,15 +24,16 @@ type Proxy struct {
 	name string
 	gp   *goproxy.ProxyHttpServer
 
-	ids        atomic.Uint64
-	started    atomic.Bool
-	reqMitm    RequestInterceptor
-	respMitm   ResponseInterceptor
-	wsObserver WSObserver
+	ids      atomic.Uint64
+	started  atomic.Bool
+	reqMitm  RequestInterceptor
+	respMitm ResponseInterceptor
 
-	policyMu       sync.RWMutex
-	proxyAuthCred  []byte // "user:pass" when Proxy-Authorization Basic is required
-	blockedTargets []string
+	policyMu          sync.RWMutex
+	wsObserver        WSObserver
+	proxyAuthCred     []byte // "user:pass" when Proxy-Authorization Basic is required
+	verifyUpstreamTLS bool
+	blocker           netguard.Blocker
 }
 
 // New returns a new proxy using ca as Certificate Authority.
@@ -45,13 +47,21 @@ func New(ca *tls.Certificate, name string) (*Proxy, error) {
 		respMitm: func(_ *RoundTrip, _ *http.Response) {},
 	}
 
+	p.gp.Tr = &http.Transport{
+		TLSClientConfig: &tls.Config{
+			InsecureSkipVerify: true, //nolint:gosec // Pentesting MITM proxy defaults to supporting self-signed targets; overridable via SetVerifyUpstreamTLS.
+		},
+		Proxy:       http.ProxyFromEnvironment,
+		DialContext: p.blocker.DialContext(&net.Dialer{}),
+	}
+
 	customCaMitm := &goproxy.ConnectAction{Action: goproxy.ConnectMitm, TLSConfig: goproxy.TLSConfigFromCA(ca)}
 	p.gp.OnRequest().HandleConnect(
 		goproxy.FuncHttpsHandler(func(host string, gctx *goproxy.ProxyCtx) (*goproxy.ConnectAction, string) {
 			if gctx != nil && gctx.Req != nil && !p.checkProxyAuth(gctx.Req) {
 				return goproxy.RejectConnect, host
 			}
-			if p.isBlockedTarget(host) {
+			if p.blocker.IsBlockedAuthority("https", host) {
 				return goproxy.RejectConnect, host
 			}
 			return customCaMitm, host
@@ -60,6 +70,25 @@ func New(ca *tls.Certificate, name string) (*Proxy, error) {
 	p.gp.OnRequest().DoFunc(p.onReq)
 	p.gp.OnResponse().DoFunc(p.onResp)
 	return p, nil
+}
+
+// SetVerifyUpstreamTLS controls whether upstream HTTPS/WSS server certificates are verified.
+func (p *Proxy) SetVerifyUpstreamTLS(verify bool) {
+	p.policyMu.Lock()
+	p.verifyUpstreamTLS = verify
+	if p.gp != nil && p.gp.Tr != nil {
+		p.gp.Tr.TLSClientConfig = &tls.Config{
+			InsecureSkipVerify: !verify, //nolint:gosec // Configurable via -verify-upstream-tls.
+		}
+	}
+	p.policyMu.Unlock()
+}
+
+func (p *Proxy) shouldVerifyUpstreamTLS() bool {
+	p.policyMu.RLock()
+	v := p.verifyUpstreamTLS
+	p.policyMu.RUnlock()
+	return v
 }
 
 // SetProxyAuth configures optional HTTP Basic Proxy-Authorization ("user:pass").
@@ -75,11 +104,9 @@ func (p *Proxy) SetProxyAuth(userPass string) {
 }
 
 // SetBlockedTargets configures host:port targets (such as Wapty's own UI server)
-// that clients are not permitted to proxy to.
+// that clients are not permitted to proxy to (enforced at both pre-check and dial-time IP resolution).
 func (p *Proxy) SetBlockedTargets(addrs ...string) {
-	p.policyMu.Lock()
-	p.blockedTargets = append([]string(nil), addrs...)
-	p.policyMu.Unlock()
+	p.blocker.Set(addrs...)
 }
 
 func (p *Proxy) checkProxyAuth(r *http.Request) bool {
@@ -104,44 +131,12 @@ func (p *Proxy) checkProxyAuth(r *http.Request) bool {
 	return subtle.ConstantTimeCompare(decoded, want) == 1
 }
 
-func (p *Proxy) isBlockedTarget(hostPort string) bool {
-	p.policyMu.RLock()
-	blocked := p.blockedTargets
-	p.policyMu.RUnlock()
-	if len(blocked) == 0 || strings.TrimSpace(hostPort) == "" {
-		return false
-	}
-	th, tp := splitHostPortProxy(hostPort)
-	tLoop := isLoopbackHostProxy(th)
-	for _, b := range blocked {
-		bh, bp := splitHostPortProxy(b)
-		if bp != "" && tp != "" && bp != tp {
-			continue
-		}
-		if strings.EqualFold(th, bh) {
-			return true
-		}
-		if tLoop && isLoopbackHostProxy(bh) && bp == tp {
-			return true
-		}
-	}
-	return false
-}
-
 func splitHostPortProxy(addr string) (host, port string) {
 	trimmed := strings.TrimSpace(addr)
 	if h, p, err := net.SplitHostPort(trimmed); err == nil {
 		return strings.Trim(h, "[]"), p
 	}
 	return strings.Trim(trimmed, "[]"), ""
-}
-
-func isLoopbackHostProxy(host string) bool {
-	if strings.EqualFold(host, "localhost") || host == "0.0.0.0" || host == "::" {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && (ip.IsLoopback() || ip.IsUnspecified())
 }
 
 // SetLastID sets the starting ID counter for new roundtrips so IDs continue
@@ -162,7 +157,16 @@ func (p *Proxy) ResetLastID(id ui.RoundTripID) {
 
 // SetWSObserver attaches an observer invoked for proxied WebSocket streams.
 func (p *Proxy) SetWSObserver(obs WSObserver) {
+	p.policyMu.Lock()
 	p.wsObserver = obs
+	p.policyMu.Unlock()
+}
+
+func (p *Proxy) getWSObserver() WSObserver {
+	p.policyMu.RLock()
+	obs := p.wsObserver
+	p.policyMu.RUnlock()
+	return obs
 }
 
 // Intercept allows to setup additional request or response interception logic.
@@ -189,6 +193,27 @@ func (p *Proxy) Handler() http.Handler {
 			http.Error(w, "proxy authentication required", http.StatusProxyAuthRequired)
 			return
 		}
+		// Strip hop-by-hop proxy credentials immediately so they are never forwarded
+		// to upstream servers or persisted into SQLite history/exports.
+		r.Header.Del("Proxy-Authorization")
+		r.Header.Del("Proxy-Connection")
+
+		scheme := "http"
+		var urlHost string
+		if r.URL != nil {
+			if r.URL.Scheme != "" {
+				scheme = r.URL.Scheme
+			}
+			urlHost = r.URL.Host
+		}
+		if r.Method == http.MethodConnect {
+			scheme = "https"
+		}
+		if p.blocker.IsBlockedAuthority(scheme, urlHost) || p.blocker.IsBlockedAuthority(scheme, r.Host) {
+			http.Error(w, "forbidden: proxying to Wapty's own control plane is blocked", http.StatusForbidden)
+			return
+		}
+
 		if isWebSocketUpgrade(r) {
 			p.handleWebSocketProxy(w, r)
 			return
@@ -198,11 +223,15 @@ func (p *Proxy) Handler() http.Handler {
 }
 
 func (p *Proxy) onReq(req *http.Request, gctx *goproxy.ProxyCtx) (*http.Request, *http.Response) {
-	target := req.Host
-	if target == "" && req.URL != nil {
-		target = req.URL.Host
+	scheme := "http"
+	var urlHost string
+	if req.URL != nil {
+		if req.URL.Scheme != "" {
+			scheme = req.URL.Scheme
+		}
+		urlHost = req.URL.Host
 	}
-	if p.isBlockedTarget(target) {
+	if p.blocker.IsBlockedAuthority(scheme, urlHost) || p.blocker.IsBlockedAuthority(scheme, req.Host) {
 		return nil, &http.Response{
 			StatusCode: http.StatusForbidden,
 			Status:     http.StatusText(http.StatusForbidden),

@@ -91,15 +91,10 @@ func registerCoreServices(ctx context.Context, mux srpc.Mux, svc Services) {
 func registerExportAndDownload(mux srpc.Mux, svc Services) {
 	if svc.History != nil {
 		mux.HandleFunc("GET "+ui.ExportHARPath, func(w http.ResponseWriter, r *http.Request) {
-			data, err := export.BuildHAR(r.Context(), svc.History)
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
-			}
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			w.Header().Set("Content-Disposition", `attachment; filename="wapty-history.har"`)
-			if _, err := w.Write(data); err != nil {
-				l.Errorf("Write HAR export: %v", err)
+			if err := export.WriteHAR(r.Context(), w, svc.History); err != nil {
+				l.Errorf("Stream HAR export: %v", err)
 			}
 		})
 	}

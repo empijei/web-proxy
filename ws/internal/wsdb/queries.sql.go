@@ -7,7 +7,6 @@ package wsdb
 
 import (
 	"context"
-	"database/sql"
 	"time"
 )
 
@@ -62,19 +61,19 @@ func (q *Queries) InsertWSMessage(ctx context.Context, arg InsertWSMessageParams
 
 const listWSMessages = `-- name: ListWSMessages :many
 SELECT id, stream_id, host, path, direction, opcode, payload, payload_size, is_binary, timestamp FROM ws_messages
-WHERE (? = '' OR host LIKE '%' || ? || '%')
+WHERE (? = '' OR INSTR(LOWER(host), LOWER(?)) > 0)
 ORDER BY id ASC
 LIMIT ?
 `
 
 type ListWSMessagesParams struct {
 	Column1 any
-	Column2 sql.NullString
+	Lower   string
 	Limit   int64
 }
 
 func (q *Queries) ListWSMessages(ctx context.Context, arg ListWSMessagesParams) ([]WsMessage, error) {
-	rows, err := q.db.QueryContext(ctx, listWSMessages, arg.Column1, arg.Column2, arg.Limit)
+	rows, err := q.db.QueryContext(ctx, listWSMessages, arg.Column1, arg.Lower, arg.Limit)
 	if err != nil {
 		return nil, err
 	}

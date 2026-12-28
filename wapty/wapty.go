@@ -66,6 +66,8 @@ type Config struct {
 	ProxyAuth string
 	// AllowedHosts is an optional comma-separated list of additional Host headers accepted by the UI server.
 	AllowedHosts string
+	// VerifyUpstreamTLS, when true, validates upstream HTTPS/WSS server certificates in the MITM proxy.
+	VerifyUpstreamTLS bool
 }
 
 func resolveProjectDB(dataDir, project string) (projectName, dbPath string) {
@@ -234,6 +236,7 @@ func (h *sessionHub) openSession(runCtx context.Context, project string) (*activ
 		cleanup()
 		return nil, 0, fmt.Errorf("create repeater service: %w", err)
 	}
+	rep.SetBlockedAuthorities(h.uiAddr)
 	col, err := collab.NewService(sessCtx, db)
 	if err != nil {
 		rec.Stop()
@@ -365,7 +368,11 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	p.SetProxyAuth(cfg.ProxyAuth)
 	p.SetBlockedTargets(uiLn.Addr().String())
+	p.SetVerifyUpstreamTLS(cfg.VerifyUpstreamTLS)
 
+	if trimmedTok := strings.TrimSpace(cfg.AuthToken); trimmedTok != "" && len(trimmedTok) < 16 {
+		l.Warnf("SECURITY WARNING: -auth-token is shorter than 16 characters; use a high-entropy token!")
+	}
 	if !ui.IsLoopbackHost(cfg.UIAddr) && strings.TrimSpace(cfg.AuthToken) == "" {
 		l.Warnf("SECURITY WARNING: UI server bound to non-loopback address %q without -auth-token / WAPTY_AUTH_TOKEN!", cfg.UIAddr)
 	}

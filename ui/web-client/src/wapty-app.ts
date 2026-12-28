@@ -25,6 +25,7 @@ import { CA_CERT_PATH } from './model/history-api.js';
 import {
   initAuthTokenFromURL,
   loginWithToken,
+  logoutSession,
   onAuthRequired,
 } from './model/api-client.js';
 import {
@@ -88,6 +89,8 @@ export class WaptyApp extends LitElement {
   @state() private theme: 'light' | 'dark' = 'light';
 
   @state() private authRequired = false;
+
+  @state() private authEnabled = false;
 
   @state() private authTokenInput = '';
 
@@ -338,6 +341,7 @@ export class WaptyApp extends LitElement {
       }
       if (info.ProxyAddr) this.proxyAddr = info.ProxyAddr;
       if (info.CASPKIHash) this.caSPKIHash = info.CASPKIHash;
+      this.authEnabled = Boolean(info.AuthRequired);
     } catch {
       // ignore if offline in tests
     }
@@ -378,16 +382,26 @@ export class WaptyApp extends LitElement {
     }
   }
 
+  private async _lockSession() {
+    try {
+      await logoutSession();
+    } finally {
+      window.location.reload();
+    }
+  }
+
   private async _copyBrowserCmd() {
+    const quote = (v: string) => `'${v.replace(/'/g, "'\\''")}'`;
     const parts = [
       'google-chrome',
-      `--proxy-server=http://${this.proxyAddr}`,
+      quote(`--proxy-server=http://${this.proxyAddr}`),
       this.caSPKIHash
-        ? `--ignore-certificate-errors-spki-list=${this.caSPKIHash}`
+        ? quote(`--ignore-certificate-errors-spki-list=${this.caSPKIHash}`)
         : '',
-      '--user-data-dir=/tmp/wapty-chrome',
+      '--user-data-dir="$(mktemp -d /tmp/wapty-chrome.XXXXXX)"',
       '--no-first-run',
-      window.location.origin,
+      '--no-default-browser-check',
+      quote(window.location.origin),
     ].filter(Boolean);
     try {
       await navigator.clipboard.writeText(parts.join(' '));
@@ -648,6 +662,17 @@ export class WaptyApp extends LitElement {
           <a href="${CA_CERT_PATH}" download="wapty-ca.crt"
             >Download CA (.crt)</a
           >
+          ${this.authEnabled
+            ? html`
+                <button
+                  type="button"
+                  aria-label="Lock session"
+                  @click=${this._lockSession}
+                >
+                  Lock
+                </button>
+              `
+            : ''}
           <button
             type="button"
             aria-label="Toggle color theme"

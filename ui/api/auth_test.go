@@ -66,4 +66,23 @@ func TestWithAuthMiddleware(t *testing.T) {
 	rCookie := a.Do(http.DefaultClient.Do(reqCookie))
 	_ = rCookie.Body.Close()
 	a.Is(http.StatusOK, rCookie.StatusCode)
+
+	// POST /api/auth/logout clears the session cookie.
+	rLogout := a.Do(http.Post(srv.URL+api.AuthLogoutPath, "application/json", nil))
+	_ = rLogout.Body.Close()
+	a.Is(http.StatusOK, rLogout.StatusCode)
+	logoutCookies := rLogout.Cookies()
+	a.Is(1, len(logoutCookies))
+	a.Is(-1, logoutCookies[0].MaxAge)
+
+	// Repeated failed login attempts trigger 429 rate limiting.
+	for range 10 {
+		rBad := a.Do(http.Post(srv.URL+api.AuthLoginPath, "application/json", strings.NewReader(`{"token":"wrong"}`)))
+		_ = rBad.Body.Close()
+		a.Is(http.StatusUnauthorized, rBad.StatusCode)
+	}
+	rThrottled := a.Do(http.Post(srv.URL+api.AuthLoginPath, "application/json", strings.NewReader(`{"token":"super-secret-token"}`)))
+	_ = rThrottled.Body.Close()
+	a.Is(http.StatusTooManyRequests, rThrottled.StatusCode)
+	a.Is("60", rThrottled.Header.Get("Retry-After"))
 }

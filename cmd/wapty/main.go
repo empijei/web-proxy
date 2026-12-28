@@ -47,6 +47,7 @@ func runMain() error {
 	flag.StringVar(&cfg.AuthToken, "auth-token", os.Getenv("WAPTY_AUTH_TOKEN"), "optional bearer token protecting /api/* and /mcp endpoints (prefer WAPTY_AUTH_TOKEN env var)")
 	flag.StringVar(&cfg.ProxyAuth, "proxy-auth", os.Getenv("WAPTY_PROXY_AUTH"), "optional Basic Proxy-Authorization credentials 'user:pass' for the MITM proxy (prefer WAPTY_PROXY_AUTH env var)")
 	flag.StringVar(&cfg.AllowedHosts, "allowed-hosts", os.Getenv("WAPTY_ALLOWED_HOSTS"), "optional comma-separated extra Host headers allowed by the UI server")
+	flag.BoolVar(&cfg.VerifyUpstreamTLS, "verify-upstream-tls", false, "verify upstream HTTPS/WSS server TLS certificates instead of accepting self-signed target certs")
 	flag.Parse()
 
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {

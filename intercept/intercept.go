@@ -21,7 +21,11 @@ import (
 	"github.com/empijei/web-proxy/ui"
 )
 
-const droppedBodyText = "Dropped by Wapty intercept\n"
+const (
+	droppedBodyText   = "Dropped by Wapty intercept\n"
+	maxPendingItems   = 200
+	maxSSESubscribers = 64
+)
 
 type decision struct {
 	action            string
@@ -172,6 +176,12 @@ func (e *Engine) WaitForApproval(ctx context.Context, rtID ui.RoundTripID, req *
 		Raw:          raw,
 		StartedAt:    time.Now(),
 	}, req)
+	if entry == nil {
+		return false, &srpc.WireError{
+			Code: http.StatusTooManyRequests,
+			Msg:  "intercept approval queue is full",
+		}
+	}
 
 	var dec decision
 	select {
@@ -390,6 +400,10 @@ func (e *Engine) shouldIntercept(phase, scheme, host, reqPath, method, contentTy
 
 func (e *Engine) enqueue(item ui.InterceptPendingItem, req *http.Request) *pendingEntry {
 	e.mu.Lock()
+	if len(e.pending) >= maxPendingItems {
+		e.mu.Unlock()
+		return nil
+	}
 	e.nextItemID++
 	item.ID = e.nextItemID
 	entry := &pendingEntry{
@@ -446,9 +460,9 @@ func pathAndQuery(req *http.Request) string {
 func (e *Engine) onReq(next proxy.RequestInterceptor) proxy.RequestInterceptor {
 	return func(rt *proxy.RoundTrip, req *http.Request) *http.Response {
 		scheme := req.URL.Scheme
-		host := req.Host
+		host := req.URL.Host
 		if host == "" {
-			host = req.URL.Host
+			host = req.Host
 		}
 		if !e.shouldIntercept(ui.InterceptPhaseRequest, scheme, host, req.URL.Path, req.Method, req.Header.Get("Content-Type")) {
 			return next(rt, req)
@@ -470,6 +484,10 @@ func (e *Engine) onReq(next proxy.RequestInterceptor) proxy.RequestInterceptor {
 			Raw:          raw,
 			StartedAt:    time.Now(),
 		}, req)
+		if entry == nil {
+			l.Warnf("Intercept queue full (%d pending); forwarding request #%d unmodified", maxPendingItems, rt.ID)
+			return next(rt, req)
+		}
 
 		var dec decision
 		select {
@@ -507,9 +525,9 @@ func (e *Engine) onResp(next proxy.ResponseInterceptor) proxy.ResponseIntercepto
 		if resp.Request != nil {
 			ctx = resp.Request.Context()
 			scheme = resp.Request.URL.Scheme
-			host = resp.Request.Host
+			host = resp.Request.URL.Host
 			if host == "" {
-				host = resp.Request.URL.Host
+				host = resp.Request.Host
 			}
 			reqPath = resp.Request.URL.Path
 			method = resp.Request.Method
@@ -539,6 +557,11 @@ func (e *Engine) onResp(next proxy.ResponseInterceptor) proxy.ResponseIntercepto
 			Raw:          raw,
 			StartedAt:    time.Now(),
 		}, resp.Request)
+		if entry == nil {
+			l.Warnf("Intercept queue full (%d pending); forwarding response #%d unmodified", maxPendingItems, rt.ID)
+			next(rt, resp)
+			return
+		}
 
 		var dec decision
 		select {
@@ -584,6 +607,13 @@ func (e *Engine) RegisterAPI(mux srpc.Mux) {
 	ui.InterceptEventsEP.Register(mux, func(ctx context.Context, _ ui.InterceptEventsRequest) (iter.Seq2[ui.InterceptState, error], error) {
 		ch := make(chan ui.InterceptState, 1)
 		e.mu.Lock()
+		if len(e.subs) >= maxSSESubscribers {
+			e.mu.Unlock()
+			return nil, &srpc.WireError{
+				Code: http.StatusTooManyRequests,
+				Msg:  "too many concurrent intercept SSE subscribers",
+			}
+		}
 		e.nextSubID++
 		subID := e.nextSubID
 		e.subs[subID] = ch

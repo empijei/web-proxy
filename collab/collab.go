@@ -19,6 +19,8 @@ import (
 	"github.com/empijei/web-proxy/ui"
 )
 
+const maxSSESubscribers = 64
+
 var (
 	validSeverities = []string{"critical", "high", "medium", "low", "info"}
 	validStatuses   = []string{"open", "confirmed", "false_positive"}
@@ -404,6 +406,13 @@ func (s *Service) registerAnnotationsAPI(mux srpc.Mux) {
 		}
 		ch := make(chan ui.AnnotationsSnapshot, 1)
 		s.mu.Lock()
+		if len(s.annSubs) >= maxSSESubscribers {
+			s.mu.Unlock()
+			return nil, &srpc.WireError{
+				Code: http.StatusTooManyRequests,
+				Msg:  "too many concurrent annotations SSE subscribers",
+			}
+		}
 		s.nextSubID++
 		subID := s.nextSubID
 		s.annSubs[subID] = ch
@@ -459,6 +468,13 @@ func (s *Service) registerFindingsAPI(mux srpc.Mux) {
 		}
 		ch := make(chan ui.FindingsSnapshot, 1)
 		s.mu.Lock()
+		if len(s.findSubs) >= maxSSESubscribers {
+			s.mu.Unlock()
+			return nil, &srpc.WireError{
+				Code: http.StatusTooManyRequests,
+				Msg:  "too many concurrent findings SSE subscribers",
+			}
+		}
 		s.nextSubID++
 		subID := s.nextSubID
 		s.findSubs[subID] = ch

@@ -76,6 +76,11 @@ func GenerateCA() (caCert, caKey []byte, _ error) {
 
 	{ // Cert (Public)
 		pub := &priv.PublicKey
+		spkiBytes, err := x509.MarshalPKIXPublicKey(pub)
+		if err != nil {
+			return nil, nil, fmt.Errorf("marshal CA public key: %w", err)
+		}
+		ski := sha256.Sum256(spkiBytes)
 		now := time.Now()
 		serialNumberLimit := new(big.Int).Lsh(big.NewInt(1), 128) //nolint: mnd // It's to generate the cert.
 		serialNumber, err := rand.Int(rand.Reader, serialNumberLimit)
@@ -88,6 +93,9 @@ func GenerateCA() (caCert, caKey []byte, _ error) {
 			NotBefore:             now,
 			NotAfter:              now.Add(365 * 24 * time.Hour),
 			IsCA:                  true,
+			MaxPathLen:            0,
+			MaxPathLenZero:        true,
+			SubjectKeyId:          ski[:],
 			KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
 			ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 			BasicConstraintsValid: true,
