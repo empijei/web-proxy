@@ -169,56 +169,141 @@ export class WaptyDecoderView extends LitElement {
 
   @state() private errorMsg = '';
 
+  @state() private copied = false;
+
   static styles = css`
     :host {
       display: flex;
       flex-direction: column;
       height: 100%;
       width: 100%;
-      background: #ffffff;
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
       box-sizing: border-box;
       padding: 16px;
       gap: 12px;
-      overflow: auto;
+      overflow: hidden;
+    }
+    .header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      flex: 0 0 auto;
     }
     h2 {
       margin: 0;
       font-size: 16px;
-      color: #102a43;
+      color: var(--wapty-text, #0f172a);
+    }
+    .subtitle {
+      font-size: 12.5px;
+      color: var(--wapty-text-muted, #475569);
+    }
+    .box {
+      flex: 1 1 0;
+      min-height: 120px;
+      display: flex;
+      flex-direction: column;
+      border: 1px solid var(--wapty-border-strong, #cbd5e1);
+      border-radius: 6px;
+      overflow: hidden;
+      background: var(--wapty-surface, #ffffff);
+    }
+    .box-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 10px;
+      background: var(--wapty-surface-alt, #f8fafc);
+      border-bottom: 1px solid var(--wapty-border, #e2e8f0);
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--wapty-text-muted, #475569);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .box-bar-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      text-transform: none;
+      letter-spacing: 0;
+      font-weight: 500;
     }
     .actions {
       display: flex;
       flex-wrap: wrap;
+      align-items: center;
       gap: 6px;
+      flex: 0 0 auto;
+    }
+    .action-group {
+      display: inline-flex;
+      gap: 4px;
+      padding-right: 8px;
+      margin-right: 2px;
+      border-right: 1px solid var(--wapty-border, #e2e8f0);
+    }
+    .action-group:last-child {
+      border-right: none;
+      padding-right: 0;
     }
     button {
+      font-family: inherit;
       font-size: 12px;
       padding: 5px 10px;
-      border: 1px solid #bcccdc;
-      border-radius: 4px;
-      background: #f0f4f8;
-      color: #102a43;
+      border: 1px solid var(--wapty-border-strong, #cbd5e1);
+      border-radius: 5px;
+      background: var(--wapty-surface-alt, #f8fafc);
+      color: var(--wapty-text, #0f172a);
       cursor: pointer;
       font-weight: 600;
+      transition: background 0.15s;
     }
-    button:hover {
-      background: #d9e2ec;
+    button:hover:not(:disabled) {
+      background: var(--wapty-surface-hover, #f1f5f9);
+    }
+    button.primary {
+      background: var(--wapty-accent, #1d4ed8);
+      border-color: var(--wapty-accent, #1d4ed8);
+      color: #ffffff;
+    }
+    button.primary:hover:not(:disabled) {
+      background: var(--wapty-accent-hover, #1e40af);
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    .mini-btn {
+      font-size: 11.5px;
+      padding: 2px 8px;
     }
     textarea {
+      flex: 1;
+      min-height: 0;
       width: 100%;
-      min-height: 140px;
       box-sizing: border-box;
-      padding: 10px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      padding: 10px 12px;
+      font-family: var(--wapty-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
       font-size: 13px;
-      border: 1px solid #bcccdc;
-      border-radius: 4px;
-      color: #102a43;
+      line-height: 1.5;
+      border: none;
+      outline: none;
+      resize: none;
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
     }
     .error {
-      color: #b71c1c;
+      color: var(--wapty-danger, #b91c1c);
+      background: var(--wapty-danger-bg, #fef2f2);
+      border: 1px solid var(--wapty-danger-border, #fca5a5);
+      border-radius: 5px;
+      padding: 6px 10px;
       font-size: 12px;
       font-weight: 600;
+      flex: 0 0 auto;
     }
   `;
 
@@ -231,74 +316,153 @@ export class WaptyDecoderView extends LitElement {
     }
   }
 
+  private async _copyOutput() {
+    if (!this.output) return;
+    try {
+      await navigator.clipboard.writeText(this.output);
+      this.copied = true;
+      window.setTimeout(() => {
+        this.copied = false;
+      }, 1500);
+    } catch {
+      this.copied = false;
+    }
+  }
+
   render() {
+    const inBytes = new TextEncoder().encode(this.input).length;
+    const outBytes = new TextEncoder().encode(this.output).length;
+
     return html`
-      <h2>Decoder / Inspector</h2>
-      <textarea
-        aria-label="Decoder input"
-        placeholder="Paste Base64, URL-encoded text, HTML entities, Hex, Gzip (Base64), or a JWT..."
-        .value=${this.input}
-        @input=${(e: Event) => {
-          this.input = (e.target as HTMLTextAreaElement).value;
-        }}
-      ></textarea>
+      <div class="header">
+        <h2>Decoder / Inspector</h2>
+        <span class="subtitle"
+          >Client-side Base64, URL, HTML, Hex, Gzip &amp; JWT transforms</span
+        >
+      </div>
+
+      <div class="box">
+        <div class="box-bar">
+          <span>Input</span>
+          <div class="box-bar-right">
+            <span>${this.input.length} chars · ${inBytes} B</span>
+            <button
+              type="button"
+              class="mini-btn"
+              ?disabled=${!this.input}
+              @click=${() => {
+                this.input = '';
+                this.output = '';
+                this.errorMsg = '';
+              }}
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+        <textarea
+          aria-label="Decoder input"
+          placeholder="Paste Base64, URL-encoded text, HTML entities, Hex, Gzip (Base64), or a JWT..."
+          .value=${this.input}
+          @input=${(e: Event) => {
+            this.input = (e.target as HTMLTextAreaElement).value;
+          }}
+        ></textarea>
+      </div>
 
       <div class="actions">
-        <button type="button" @click=${() => this._run(decodeBase64)}>
-          Base64 Decode
-        </button>
-        <button type="button" @click=${() => this._run(encodeBase64)}>
-          Base64 Encode
-        </button>
-        <button
-          type="button"
-          @click=${() =>
-            this._run(s => decodeURIComponent(s.replace(/\+/g, ' ')))}
-        >
-          URL Decode
-        </button>
-        <button type="button" @click=${() => this._run(encodeURIComponent)}>
-          URL Encode
-        </button>
-        <button type="button" @click=${() => this._run(decodeHTML)}>
-          HTML Decode
-        </button>
-        <button type="button" @click=${() => this._run(encodeHTML)}>
-          HTML Encode
-        </button>
-        <button type="button" @click=${() => this._run(decodeHex)}>
-          Hex Decode
-        </button>
-        <button type="button" @click=${() => this._run(encodeHex)}>
-          Hex Encode
-        </button>
-        <button type="button" @click=${() => this._run(decodeJWT)}>
-          Decode JWT
-        </button>
-        <button type="button" @click=${() => this._run(gzipCompressBase64)}>
-          Gzip → Base64
-        </button>
-        <button type="button" @click=${() => this._run(gzipDecompressBase64)}>
-          Base64 → Gunzip
-        </button>
-        <button
-          type="button"
-          @click=${() => {
-            this.input = this.output;
-          }}
-        >
-          Use Output as Input ↑
-        </button>
+        <div class="action-group">
+          <button
+            type="button"
+            class="primary"
+            @click=${() => this._run(decodeBase64)}
+          >
+            Base64 Decode
+          </button>
+          <button type="button" @click=${() => this._run(encodeBase64)}>
+            Base64 Encode
+          </button>
+        </div>
+        <div class="action-group">
+          <button
+            type="button"
+            @click=${() =>
+              this._run(s => decodeURIComponent(s.replace(/\+/g, ' ')))}
+          >
+            URL Decode
+          </button>
+          <button type="button" @click=${() => this._run(encodeURIComponent)}>
+            URL Encode
+          </button>
+        </div>
+        <div class="action-group">
+          <button type="button" @click=${() => this._run(decodeHTML)}>
+            HTML Decode
+          </button>
+          <button type="button" @click=${() => this._run(encodeHTML)}>
+            HTML Encode
+          </button>
+        </div>
+        <div class="action-group">
+          <button type="button" @click=${() => this._run(decodeHex)}>
+            Hex Decode
+          </button>
+          <button type="button" @click=${() => this._run(encodeHex)}>
+            Hex Encode
+          </button>
+        </div>
+        <div class="action-group">
+          <button
+            type="button"
+            class="primary"
+            @click=${() => this._run(decodeJWT)}
+          >
+            Decode JWT
+          </button>
+          <button type="button" @click=${() => this._run(gzipCompressBase64)}>
+            Gzip → Base64
+          </button>
+          <button type="button" @click=${() => this._run(gzipDecompressBase64)}>
+            Base64 → Gunzip
+          </button>
+        </div>
+        <div class="action-group">
+          <button
+            type="button"
+            ?disabled=${!this.output}
+            @click=${() => {
+              this.input = this.output;
+            }}
+          >
+            Use Output as Input ↑
+          </button>
+        </div>
       </div>
 
       ${this.errorMsg ? html`<div class="error">${this.errorMsg}</div>` : ''}
 
-      <textarea
-        aria-label="Decoder output"
-        readonly
-        placeholder="Decoded or encoded output..."
-        .value=${this.output}
-      ></textarea>
+      <div class="box">
+        <div class="box-bar">
+          <span>Output</span>
+          <div class="box-bar-right">
+            <span>${this.output.length} chars · ${outBytes} B</span>
+            <button
+              type="button"
+              class="mini-btn"
+              ?disabled=${!this.output}
+              @click=${this._copyOutput}
+            >
+              ${this.copied ? 'Copied' : 'Copy Output'}
+            </button>
+          </div>
+        </div>
+        <textarea
+          aria-label="Decoder output"
+          readonly
+          placeholder="Decoded or encoded output..."
+          .value=${this.output}
+        ></textarea>
+      </div>
     `;
   }
 }

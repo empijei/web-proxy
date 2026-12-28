@@ -14,6 +14,8 @@ export class WTKHTTPEditor extends LitElement {
   @property({ type: String }) placeholder =
     'No intercepted message selected.';
 
+  @property({ type: String }) shortcutHint = 'Ctrl+Enter: Forward';
+
   @state() private wrapLines = true;
 
   static styles = css`
@@ -22,7 +24,8 @@ export class WTKHTTPEditor extends LitElement {
       flex-direction: column;
       height: 100%;
       width: 100%;
-      background: #ffffff;
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
       box-sizing: border-box;
     }
     .toolbar {
@@ -30,10 +33,11 @@ export class WTKHTTPEditor extends LitElement {
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 6px 10px;
-      background: #f5f7fa;
-      border-bottom: 1px solid #dce1e7;
+      padding: 6px 12px;
+      background: var(--wapty-surface-alt, #f8fafc);
+      border-bottom: 1px solid var(--wapty-border, #e2e8f0);
       flex-wrap: wrap;
+      flex: 0 0 auto;
     }
     .toolbar-left,
     .toolbar-right {
@@ -43,41 +47,49 @@ export class WTKHTTPEditor extends LitElement {
     }
     .title {
       font-weight: 600;
-      font-size: 13px;
-      color: #1f2933;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--wapty-text-secondary, #334155);
     }
     .badge {
       font-size: 11px;
-      padding: 1px 6px;
-      border-radius: 10px;
-      background: #fff3cd;
-      color: #7c5200;
-      border: 1px solid #f0d58c;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: var(--wapty-warn-bg, #fffbeb);
+      color: var(--wapty-warn, #b45309);
+      border: 1px solid #fcd34d;
       font-weight: 600;
     }
     .shortcut-hint {
       font-size: 11px;
-      color: #486581;
+      color: var(--wapty-text-muted, #475569);
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: var(--wapty-surface, #ffffff);
+      border: 1px solid var(--wapty-border, #e2e8f0);
     }
     button {
       font-size: 12px;
-      padding: 3px 8px;
-      border: 1px solid #cbd2d9;
-      background: #ffffff;
-      color: #1f2933;
-      border-radius: 4px;
+      font-weight: 500;
+      padding: 3px 9px;
+      border: 1px solid var(--wapty-border-strong, #cbd5e1);
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
+      border-radius: 5px;
       cursor: pointer;
+      transition: background 0.15s;
     }
     button:hover:not(:disabled) {
-      background: #eef2f6;
+      background: var(--wapty-surface-hover, #f1f5f9);
     }
     button.active {
-      background: #1f2933;
-      color: #ffffff;
-      border-color: #1f2933;
+      background: var(--wapty-text, #0f172a);
+      color: var(--wapty-surface, #ffffff);
+      border-color: var(--wapty-text, #0f172a);
     }
     button:disabled {
-      opacity: 0.5;
+      opacity: 0.45;
       cursor: default;
     }
     textarea {
@@ -88,21 +100,21 @@ export class WTKHTTPEditor extends LitElement {
       border: none;
       outline: none;
       resize: none;
-      padding: 10px 12px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
-        monospace;
-      font-size: 12px;
-      line-height: 1.45;
-      color: #102a43;
-      background: #ffffff;
+      padding: 12px 14px;
+      font-family: var(--wapty-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: var(--wapty-text, #0f172a);
+      background: var(--wapty-surface, #ffffff);
+      tab-size: 2;
     }
     textarea.nowrap {
       white-space: pre;
       overflow-x: auto;
     }
     textarea:disabled {
-      background: #f8fafc;
-      color: #627d98;
+      background: var(--wapty-surface-alt, #f8fafc);
+      color: var(--wapty-text-muted, #475569);
     }
   `;
 
@@ -171,7 +183,9 @@ export class WTKHTTPEditor extends LitElement {
           ${this.isDirty ? html`<span class="badge">Modified</span>` : ''}
         </div>
         <div class="toolbar-right">
-          <span class="shortcut-hint">Ctrl+Enter: Forward</span>
+          ${this.shortcutHint
+            ? html`<span class="shortcut-hint">${this.shortcutHint}</span>`
+            : ''}
           <button
             type="button"
             ?disabled=${this.disabled || !this.value}

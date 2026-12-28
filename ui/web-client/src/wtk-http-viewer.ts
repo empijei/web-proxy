@@ -112,22 +112,94 @@ export function buildCurlCommand(rawRequest: string, scheme = 'https'): string {
   return parts.join(' \\\n  ');
 }
 
-function formatBody(body: string, contentType: string, chunked: boolean): string {
-  if (!body) return '';
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function formatBody(
+  body: string,
+  contentType: string,
+  chunked: boolean,
+): { text: string; isJSON: boolean; byteLength: number } {
+  if (!body) return { text: '', isJSON: false, byteLength: 0 };
   const decoded = chunked ? dechunkBody(body) : body;
+  const byteLength = new TextEncoder().encode(decoded).length;
   const trimmed = decoded.trim();
   const looksJSON =
     contentType.toLowerCase().includes('json') ||
-    ((trimmed.startsWith('{') && trimmed.endsWith('}')) ||
-      (trimmed.startsWith('[') && trimmed.endsWith(']')));
+    (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+    (trimmed.startsWith('[') && trimmed.endsWith(']'));
   if (looksJSON) {
     try {
-      return JSON.stringify(JSON.parse(trimmed), null, 2);
+      return {
+        text: JSON.stringify(JSON.parse(trimmed), null, 2),
+        isJSON: true,
+        byteLength,
+      };
     } catch {
-      return decoded;
+      return { text: decoded, isJSON: false, byteLength };
     }
   }
-  return decoded;
+  return { text: decoded, isJSON: false, byteLength };
+}
+
+function renderHighlightedHeaders(head: string) {
+  const lines = head.split(/\r?\n/);
+  return lines.map((line, i) => {
+    const suffix = i < lines.length - 1 ? '\n' : '';
+    if (i === 0) {
+      return html`<span class="hl-startline">${line}</span>${suffix}`;
+    }
+    const colon = line.indexOf(':');
+    if (colon === -1) {
+      return html`${line}${suffix}`;
+    }
+    const name = line.slice(0, colon);
+    const rest = line.slice(colon);
+    return html`<span class="hl-key">${name}</span>${rest}${suffix}`;
+  });
+}
+
+function renderHighlightedJSON(prettyJSON: string) {
+  // Keep large JSON payloads fast without thousands of DOM nodes.
+  if (prettyJSON.length > 65536) {
+    return prettyJSON;
+  }
+  const tokenRe =
+    /("(?:\\u[0-9a-fA-F]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)/g;
+  const parts: unknown[] = [];
+  let lastIndex = 0;
+  let match = tokenRe.exec(prettyJSON);
+  while (match !== null) {
+    if (match.index > lastIndex) {
+      parts.push(prettyJSON.slice(lastIndex, match.index));
+    }
+    const tok = match[0];
+    if (tok.startsWith('"')) {
+      if (match[2]) {
+        const colonIdx = tok.lastIndexOf(':');
+        parts.push(
+          html`<span class="hl-key">${tok.slice(0, colonIdx)}</span>${tok.slice(
+              colonIdx,
+            )}`,
+        );
+      } else {
+        parts.push(html`<span class="hl-str">${tok}</span>`);
+      }
+    } else if (/^(?:true|false|null)$/.test(tok)) {
+      parts.push(html`<span class="hl-bool">${tok}</span>`);
+    } else {
+      parts.push(html`<span class="hl-num">${tok}</span>`);
+    }
+    lastIndex = tokenRe.lastIndex;
+    match = tokenRe.exec(prettyJSON);
+  }
+  if (lastIndex < prettyJSON.length) {
+    parts.push(prettyJSON.slice(lastIndex));
+  }
+  return parts;
 }
 
 @customElement('wtk-http-viewer')
@@ -146,6 +218,8 @@ export class WTKHTTPViewer extends LitElement {
 
   @property({ type: Boolean }) loading = false;
 
+  @property({ type: String }) emptyText = '';
+
   @state() private variant: 'original' | 'edited' = 'original';
 
   @state() private viewMode: 'raw' | 'pretty' = 'pretty';
@@ -163,7 +237,8 @@ export class WTKHTTPViewer extends LitElement {
       flex-direction: column;
       height: 100%;
       width: 100%;
-      background: #ffffff;
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
       box-sizing: border-box;
     }
     .toolbar {
@@ -171,10 +246,11 @@ export class WTKHTTPViewer extends LitElement {
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 6px 10px;
-      background: #f5f7fa;
-      border-bottom: 1px solid #dce1e7;
+      padding: 6px 12px;
+      background: var(--wapty-surface-alt, #f8fafc);
+      border-bottom: 1px solid var(--wapty-border, #e2e8f0);
       flex-wrap: wrap;
+      flex: 0 0 auto;
     }
     .toolbar-left,
     .toolbar-right {
@@ -184,51 +260,54 @@ export class WTKHTTPViewer extends LitElement {
     }
     .title {
       font-weight: 600;
-      font-size: 13px;
-      color: #1f2933;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--wapty-text-secondary, #334155);
       margin-right: 4px;
     }
     .badge {
       font-size: 11px;
-      padding: 1px 6px;
-      border-radius: 10px;
-      background: #fff3cd;
-      color: #7c5200;
-      border: 1px solid #f0d58c;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: var(--wapty-warn-bg, #fffbeb);
+      color: var(--wapty-warn, #b45309);
+      border: 1px solid #fcd34d;
       font-weight: 600;
     }
     button {
       font-size: 12px;
-      padding: 3px 8px;
-      border: 1px solid #cbd2d9;
-      background: #ffffff;
-      color: #1f2933;
-      border-radius: 4px;
+      font-weight: 500;
+      padding: 3px 9px;
+      border: 1px solid var(--wapty-border-strong, #cbd5e1);
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
+      border-radius: 5px;
       cursor: pointer;
+      transition: background 0.15s;
     }
-    button:hover {
-      background: #eef2f6;
+    button:hover:not(:disabled) {
+      background: var(--wapty-surface-hover, #f1f5f9);
     }
     button.active {
-      background: #1f2933;
-      color: #ffffff;
-      border-color: #1f2933;
+      background: var(--wapty-text, #0f172a);
+      color: var(--wapty-surface, #ffffff);
+      border-color: var(--wapty-text, #0f172a);
     }
     button:disabled {
-      opacity: 0.5;
+      opacity: 0.45;
       cursor: default;
     }
     .content {
       flex: 1;
       min-height: 0;
       overflow: auto;
-      padding: 10px 12px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
-        monospace;
-      font-size: 12px;
-      line-height: 1.45;
-      background: #ffffff;
-      color: #102a43;
+      padding: 12px 14px;
+      font-family: var(--wapty-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+      font-size: 12.5px;
+      line-height: 1.55;
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
     }
     pre {
       margin: 0;
@@ -241,36 +320,54 @@ export class WTKHTTPViewer extends LitElement {
     pre.nowrap {
       white-space: pre;
     }
-    .section-label {
-      font-family: sans-serif;
-      font-size: 11px;
+    .hl-startline {
+      font-weight: 700;
+      color: var(--wapty-http-method, #1d4ed8);
+    }
+    .hl-key {
       font-weight: 600;
+      color: var(--wapty-http-key, #4338ca);
+    }
+    .hl-str {
+      color: var(--wapty-http-string, #047857);
+    }
+    .hl-num {
+      color: var(--wapty-http-number, #b45309);
+    }
+    .hl-bool {
+      color: var(--wapty-http-bool, #7e22ce);
+      font-weight: 600;
+    }
+    .section-label {
+      font-family: var(--wapty-font-sans, sans-serif);
+      font-size: 10.5px;
+      font-weight: 700;
       text-transform: uppercase;
-      letter-spacing: 0.04em;
-      color: #486581;
-      margin: 0 0 4px 0;
+      letter-spacing: 0.05em;
+      color: var(--wapty-text-muted, #475569);
+      margin: 0 0 6px 0;
     }
     .body-section {
-      margin-top: 12px;
-      padding-top: 10px;
-      border-top: 1px dashed #d9e2ec;
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px dashed var(--wapty-border-strong, #cbd5e1);
     }
     .empty {
-      color: #627d98;
-      font-family: sans-serif;
+      color: var(--wapty-text-muted, #475569);
+      font-family: var(--wapty-font-sans, sans-serif);
       font-size: 13px;
-      padding: 16px;
+      padding: 20px 12px;
     }
     .decode-bar {
-      padding: 6px 10px;
-      background: #fff8e1;
-      border-top: 1px solid #ffe082;
+      padding: 8px 12px;
+      background: var(--wapty-warn-bg, #fffbeb);
+      border-top: 1px solid #fcd34d;
       font-size: 12px;
-      color: #102a43;
+      color: var(--wapty-text, #0f172a);
       display: flex;
       align-items: flex-start;
       gap: 8px;
-      max-height: 110px;
+      max-height: 120px;
       overflow: auto;
     }
     .decode-bar pre {
@@ -316,6 +413,11 @@ export class WTKHTTPViewer extends LitElement {
   render() {
     const raw = this._activeContent;
     const parsed = splitHTTPMessage(raw);
+    const formattedBody = formatBody(
+      parsed.body,
+      parsed.contentType,
+      parsed.chunked,
+    );
     const wrapClass = this.wrapLines ? 'wrap' : 'nowrap';
 
     return html`
@@ -400,24 +502,28 @@ export class WTKHTTPViewer extends LitElement {
           ? html`<div class="empty">Loading...</div>`
           : !raw
             ? html`<div class="empty">
-                Select a request from history to inspect its
-                ${this.mode}.
+                ${this.emptyText ||
+                `Select a request from history to inspect its ${this.mode}.`}
               </div>`
             : this.viewMode === 'raw'
               ? html`<pre class="${wrapClass}">${raw}</pre>`
               : html`
                   <div class="section-label">Headers</div>
-                  <pre class="${wrapClass}">${parsed.head}</pre>
+                  <pre class="${wrapClass}">
+${renderHighlightedHeaders(parsed.head)}</pre
+                  >
                   ${parsed.body
                     ? html`
                         <div class="body-section">
                           <div class="section-label">
                             Body${parsed.contentType
-                              ? ` (${parsed.contentType})`
-                              : ''}
+                              ? ` · ${parsed.contentType}`
+                              : ''} · ${formatBytes(formattedBody.byteLength)}
                           </div>
                           <pre class="${wrapClass}">
-${formatBody(parsed.body, parsed.contentType, parsed.chunked)}</pre
+${formattedBody.isJSON
+                              ? renderHighlightedJSON(formattedBody.text)
+                              : formattedBody.text}</pre
                           >
                         </div>
                       `
@@ -431,6 +537,17 @@ ${formatBody(parsed.body, parsed.contentType, parsed.chunked)}</pre
               <pre>${this.selectionDecoded.decoded}</pre>
               <button
                 type="button"
+                @click=${() =>
+                  this._copyText(
+                    this.selectionDecoded?.decoded ?? '',
+                    'decoded',
+                  )}
+              >
+                ${this.copiedLabel === 'decoded' ? 'Copied' : 'Copy'}
+              </button>
+              <button
+                type="button"
+                aria-label="Close decoded preview"
                 @click=${() => {
                   this.selectionDecoded = null;
                 }}

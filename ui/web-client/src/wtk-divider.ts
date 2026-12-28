@@ -10,9 +10,9 @@ export class WTKDivider extends LitElement {
       width: 100%;
       height: 100%;
       overflow: hidden;
-      --gutter-size: 6px;
-      --gutter-color: #e0e0e0;
-      --gutter-hover: #2196f3;
+      --gutter-size: 5px;
+      --gutter-color: var(--wapty-divider, #cbd5e1);
+      --gutter-hover: var(--wapty-divider-hover, #3b82f6);
     }
 
     .container {
@@ -32,6 +32,8 @@ export class WTKDivider extends LitElement {
     .slot-wrapper {
       overflow: auto;
       position: relative;
+      min-width: 0;
+      min-height: 0;
     }
 
     .gutter {
@@ -59,7 +61,7 @@ export class WTKDivider extends LitElement {
   @property({ type: String }) direction: 'vertical' | 'horizontal' = 'vertical';
 
   /** The percentage of space the primary (first) slot occupies */
-  @state() private percentage: number = 50;
+  @property({ type: Number }) percentage: number = 50;
 
   @state() private isDragging: boolean = false;
 

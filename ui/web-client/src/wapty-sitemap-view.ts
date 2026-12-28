@@ -26,7 +26,8 @@ export class WaptySitemapView extends LitElement {
       flex-direction: column;
       height: 100%;
       width: 100%;
-      background: #f8fafc;
+      background: var(--wapty-bg, #f1f5f9);
+      color: var(--wapty-text, #0f172a);
       box-sizing: border-box;
       overflow: hidden;
     }
@@ -35,82 +36,110 @@ export class WaptySitemapView extends LitElement {
       align-items: center;
       gap: 8px;
       padding: 8px 12px;
-      background: #ffffff;
-      border-bottom: 1px solid #d9e2ec;
+      background: var(--wapty-surface, #ffffff);
+      border-bottom: 1px solid var(--wapty-border, #e2e8f0);
       flex-wrap: wrap;
     }
     .toolbar input[type='text'] {
+      font-family: inherit;
       font-size: 13px;
-      padding: 5px 8px;
-      border: 1px solid #bcccdc;
-      border-radius: 4px;
-      min-width: 200px;
+      padding: 5px 9px;
+      border: 1px solid var(--wapty-border-strong, #cbd5e1);
+      border-radius: 5px;
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
+      min-width: 220px;
     }
     button {
+      font-family: inherit;
       font-size: 12px;
-      padding: 4px 10px;
-      border: 1px solid #bcccdc;
-      border-radius: 4px;
-      background: #f0f4f8;
-      color: #102a43;
+      padding: 5px 10px;
+      border: 1px solid var(--wapty-border-strong, #cbd5e1);
+      border-radius: 5px;
+      background: var(--wapty-surface-alt, #f8fafc);
+      color: var(--wapty-text, #0f172a);
       cursor: pointer;
       font-weight: 600;
+      transition: background 0.15s;
+    }
+    button:hover {
+      background: var(--wapty-surface-hover, #f1f5f9);
     }
     button.primary {
-      background: #102a43;
-      border-color: #102a43;
+      background: var(--wapty-accent, #1d4ed8);
+      border-color: var(--wapty-accent, #1d4ed8);
       color: #ffffff;
     }
+    button.primary:hover {
+      background: var(--wapty-accent-hover, #1e40af);
+    }
     button.danger {
-      background: #ffffff;
-      border-color: #d32f2f;
-      color: #b71c1c;
+      background: var(--wapty-surface, #ffffff);
+      border-color: var(--wapty-danger-border, #fca5a5);
+      color: var(--wapty-danger, #b91c1c);
+    }
+    button.danger:hover {
+      background: var(--wapty-danger-bg, #fef2f2);
     }
     label.check {
       display: inline-flex;
       align-items: center;
-      gap: 4px;
-      font-size: 13px;
-      color: #243b53;
+      gap: 5px;
+      font-size: 12.5px;
+      color: var(--wapty-text-secondary, #334155);
+      cursor: pointer;
     }
     .notice {
       font-size: 12px;
-      color: #1b5e20;
+      color: var(--wapty-success, #15803d);
       font-weight: 600;
     }
     .error {
       padding: 6px 12px;
-      background: #ffebee;
-      color: #b71c1c;
+      background: var(--wapty-danger-bg, #fef2f2);
+      color: var(--wapty-danger, #b91c1c);
       font-size: 12px;
     }
     .tree {
       flex: 1;
       overflow: auto;
-      padding: 12px;
+      padding: 16px;
       display: flex;
       flex-direction: column;
       gap: 12px;
     }
     .host-group {
-      background: #ffffff;
-      border: 1px solid #d9e2ec;
-      border-radius: 6px;
+      background: var(--wapty-surface, #ffffff);
+      border: 1px solid var(--wapty-border, #e2e8f0);
+      border-radius: 8px;
       overflow: hidden;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
     }
     .host-header {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 8px 12px;
-      background: #f0f4f8;
-      border-bottom: 1px solid #d9e2ec;
+      padding: 9px 14px;
+      background: var(--wapty-surface-alt, #f8fafc);
+      border-bottom: 1px solid var(--wapty-border, #e2e8f0);
       gap: 8px;
     }
     .host-name {
       font-weight: 700;
-      font-size: 14px;
-      color: #102a43;
+      font-size: 13.5px;
+      color: var(--wapty-text, #0f172a);
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .host-count {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: var(--wapty-surface, #ffffff);
+      border: 1px solid var(--wapty-border, #e2e8f0);
+      color: var(--wapty-text-muted, #475569);
     }
     .host-actions {
       display: flex;
@@ -120,35 +149,60 @@ export class WaptySitemapView extends LitElement {
       display: flex;
       align-items: center;
       gap: 8px;
-      padding: 6px 12px;
-      border-bottom: 1px solid #f0f4f8;
+      padding: 8px 14px;
+      border-bottom: 1px solid var(--wapty-border, #e2e8f0);
       font-size: 13px;
       flex-wrap: wrap;
+      transition: background 0.1s;
+    }
+    .ep-row:last-child {
+      border-bottom: none;
+    }
+    .ep-row:hover {
+      background: var(--wapty-row-hover, #eff6ff);
     }
     .ep-path {
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-family: var(--wapty-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
       font-weight: 600;
-      color: #102a43;
+      font-size: 12.5px;
+      color: var(--wapty-text, #0f172a);
     }
     .pill {
       font-size: 11px;
       padding: 1px 6px;
-      border-radius: 3px;
-      background: #e3f2fd;
-      color: #0d47a1;
-      font-weight: 600;
+      border-radius: 4px;
+      background: #dbeafe;
+      color: #1e40af;
+      font-weight: 700;
+    }
+    .pill.m-POST {
+      background: #dcfce7;
+      color: #166534;
+    }
+    .pill.m-PUT,
+    .pill.m-PATCH {
+      background: #fef3c7;
+      color: #92400e;
+    }
+    .pill.m-DELETE {
+      background: #fee2e2;
+      color: #991b1b;
     }
     .params {
       font-size: 12px;
-      color: #486581;
+      color: var(--wapty-text-muted, #475569);
     }
     .spacer {
       flex: 1;
     }
     .empty {
-      color: #486581;
+      color: var(--wapty-text-muted, #475569);
+      background: var(--wapty-surface, #ffffff);
+      border: 1px dashed var(--wapty-border-strong, #cbd5e1);
+      border-radius: 8px;
       font-size: 13px;
-      padding: 16px;
+      padding: 32px 24px;
+      text-align: center;
     }
   `;
 
@@ -245,9 +299,12 @@ export class WaptySitemapView extends LitElement {
               return html`
                 <div class="host-group">
                   <div class="host-header">
-                    <span class="host-name"
-                      >${host} (${hostEps.length} endpoints)</span
-                    >
+                    <span class="host-name">
+                      ${host}
+                      <span class="host-count"
+                        >${hostEps.length} endpoints</span
+                      >
+                    </span>
                     <div class="host-actions">
                       <button
                         type="button"
@@ -269,7 +326,7 @@ export class WaptySitemapView extends LitElement {
                       <div class="ep-row">
                         <span class="ep-path">${ep.Path || '/'}</span>
                         ${(ep.Methods || []).map(
-                          m => html`<span class="pill">${m}</span>`,
+                          m => html`<span class="pill m-${m}">${m}</span>`,
                         )}
                         <span class="params"
                           >status: ${(ep.StatusCodes || []).join(', ')} ·

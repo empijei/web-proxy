@@ -71,75 +71,117 @@ export class WaptyFuzzerView extends LitElement {
       height: 100%;
       width: 100%;
       min-height: 0;
-      background: #ffffff;
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
     }
     .bar {
       display: flex;
       align-items: center;
       gap: 8px;
       padding: 8px 12px;
-      background: #ffffff;
-      border-bottom: 1px solid #d9e2ec;
+      background: var(--wapty-surface, #ffffff);
+      border-bottom: 1px solid var(--wapty-border, #e2e8f0);
       flex-wrap: wrap;
       font-size: 13px;
     }
     .bar input,
-    .bar select {
+    .bar select,
+    .payload-bar input,
+    .payload-bar select {
+      font-family: inherit;
       font-size: 13px;
       padding: 5px 8px;
-      border: 1px solid #bcccdc;
-      border-radius: 4px;
-      background: #ffffff;
-      color: #102a43;
+      border: 1px solid var(--wapty-border-strong, #cbd5e1);
+      border-radius: 5px;
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
     }
     .bar input.port,
-    .bar input.num {
+    .payload-bar input.num {
       width: 72px;
     }
     button {
-      font-size: 13px;
+      font-family: inherit;
+      font-size: 12.5px;
       padding: 5px 12px;
-      border: 1px solid #bcccdc;
-      border-radius: 4px;
-      background: #f0f4f8;
-      color: #102a43;
+      border: 1px solid var(--wapty-border-strong, #cbd5e1);
+      border-radius: 5px;
+      background: var(--wapty-surface-alt, #f8fafc);
+      color: var(--wapty-text, #0f172a);
       cursor: pointer;
       font-weight: 600;
+      transition: background 0.15s;
+    }
+    button:hover:not(:disabled) {
+      background: var(--wapty-surface-hover, #f1f5f9);
     }
     button.primary {
-      background: #1565c0;
-      border-color: #0d47a1;
+      background: var(--wapty-accent, #1d4ed8);
+      border-color: var(--wapty-accent, #1d4ed8);
       color: #ffffff;
     }
+    button.primary:hover:not(:disabled) {
+      background: var(--wapty-accent-hover, #1e40af);
+    }
     button.danger {
-      background: #ffffff;
-      border-color: #d32f2f;
-      color: #b71c1c;
+      background: var(--wapty-surface, #ffffff);
+      border-color: var(--wapty-danger-border, #fca5a5);
+      color: var(--wapty-danger, #b91c1c);
+    }
+    button.danger:hover:not(:disabled) {
+      background: var(--wapty-danger-bg, #fef2f2);
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    .stats-pill {
+      margin-left: auto;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: var(--wapty-surface-alt, #f8fafc);
+      border: 1px solid var(--wapty-border, #e2e8f0);
+      color: var(--wapty-text-secondary, #334155);
+      font-variant-numeric: tabular-nums;
     }
     .payload-bar {
       display: flex;
-      align-items: flex-start;
-      gap: 8px;
+      align-items: center;
+      gap: 10px;
       padding: 8px 12px;
-      background: #f8fafc;
-      border-bottom: 1px solid #d9e2ec;
+      background: var(--wapty-surface-alt, #f8fafc);
+      border-bottom: 1px solid var(--wapty-border, #e2e8f0);
       flex-wrap: wrap;
       font-size: 12px;
     }
+    .payload-bar label {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      color: var(--wapty-text-secondary, #334155);
+      font-weight: 500;
+    }
     .payload-bar textarea {
-      flex: 1 1 260px;
-      min-height: 54px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      flex: 1 1 280px;
+      height: 58px;
+      font-family: var(--wapty-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
       font-size: 12px;
-      padding: 6px;
-      border: 1px solid #bcccdc;
-      border-radius: 4px;
+      padding: 6px 8px;
+      border: 1px solid var(--wapty-border-strong, #cbd5e1);
+      border-radius: 5px;
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
+      resize: vertical;
+      box-sizing: border-box;
     }
     .error {
       padding: 6px 12px;
-      background: #ffebee;
-      color: #b71c1c;
+      background: var(--wapty-danger-bg, #fef2f2);
+      color: var(--wapty-danger, #b91c1c);
       font-size: 12px;
+      border-bottom: 1px solid var(--wapty-danger-border, #fca5a5);
     }
     .workspace {
       flex: 1;
@@ -151,8 +193,21 @@ export class WaptyFuzzerView extends LitElement {
       width: 100%;
       display: flex;
       flex-direction: column;
+      min-height: 0;
     }
   `;
+
+  loadTemplate(opts: {
+    scheme?: string;
+    host?: string;
+    port?: number;
+    rawRequest?: string;
+  }) {
+    if (opts.scheme) this.scheme = opts.scheme;
+    if (opts.host) this.host = opts.host;
+    this.port = opts.port && opts.port > 0 ? String(opts.port) : '';
+    if (opts.rawRequest) this.rawRequest = opts.rawRequest;
+  }
 
   connectedCallback() {
     super.connectedCallback();
@@ -245,6 +300,8 @@ export class WaptyFuzzerView extends LitElement {
   }
 
   render() {
+    const interestingCount = this.results.filter(r => r.Interesting).length;
+    const totalExpected = this.results[0]?.Total ?? 0;
     const rows: RowData[] = this.results.map(r => ({
       ID: r.Index,
       Payload: r.Payload,
@@ -312,7 +369,11 @@ export class WaptyFuzzerView extends LitElement {
         >
           Insert §marker§
         </button>
-        <span>Results: ${this.results.length}</span>
+        <span class="stats-pill">
+          Results: ${this.results.length}${totalExpected > 0
+            ? ` / ${totalExpected}`
+            : ''}${interestingCount > 0 ? ` · ${interestingCount} interesting` : ''}
+        </span>
       </div>
 
       <div class="payload-bar">
@@ -391,6 +452,36 @@ export class WaptyFuzzerView extends LitElement {
                   }}
                 />
               `}
+        <label>
+          Workers:
+          <input
+            class="num"
+            type="number"
+            min="1"
+            max="20"
+            aria-label="Fuzzer concurrency"
+            .value=${String(this.concurrency)}
+            @input=${(e: Event) => {
+              const v = parseInt((e.target as HTMLInputElement).value, 10);
+              if (!Number.isNaN(v) && v > 0) this.concurrency = v;
+            }}
+          />
+        </label>
+        <label>
+          Max RPS:
+          <input
+            class="num"
+            type="number"
+            min="1"
+            max="500"
+            aria-label="Fuzzer max requests per second"
+            .value=${String(this.maxRPS)}
+            @input=${(e: Event) => {
+              const v = parseInt((e.target as HTMLInputElement).value, 10);
+              if (!Number.isNaN(v) && v > 0) this.maxRPS = v;
+            }}
+          />
+        </label>
       </div>
 
       ${this.errorMsg ? html`<div class="error">${this.errorMsg}</div>` : ''}
@@ -402,6 +493,7 @@ export class WaptyFuzzerView extends LitElement {
               <div slot="primary" class="pane">
                 <wtk-http-editor
                   title="Fuzz Template (use §marker§)"
+                  shortcutHint="Ctrl+Enter: Fuzz"
                   .original=${this.rawRequest}
                   .value=${this.rawRequest}
                   @value-change=${(e: CustomEvent<{ value: string }>) => {
@@ -415,6 +507,7 @@ export class WaptyFuzzerView extends LitElement {
                   .headers=${FUZZ_HEADERS}
                   .rows=${rows}
                   .selectedId=${this.selectedIndex}
+                  emptyMessage="Place §marker§ in the template, pick payloads, and click Start Fuzz."
                   @row-select=${(e: CustomEvent<RowSelectDetail>) => {
                     this.selectedIndex = e.detail.id;
                   }}
@@ -426,6 +519,7 @@ export class WaptyFuzzerView extends LitElement {
             <wtk-http-viewer
               title="Selected Fuzz Response"
               mode="response"
+              emptyText="Select a fuzz result row above to inspect its raw or pretty-printed response."
               .original=${this._selectedResult?.RawResponse ?? ''}
             ></wtk-http-viewer>
           </div>

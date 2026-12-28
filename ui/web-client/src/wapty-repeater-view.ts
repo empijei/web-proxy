@@ -29,6 +29,367 @@ interface TabLocalState {
   loadedHistory: boolean;
 }
 
+function statusClass(code: number): string {
+  if (code >= 500) return 's-5xx';
+  if (code >= 400) return 's-4xx';
+  if (code >= 300) return 's-3xx';
+  return 's-2xx';
+}
+
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+/**
+ * Dedicated shadow-DOM element for each Repeater tab's workspace so styles
+ * apply cleanly when rendered inside <wtk-tabs>.
+ */
+@customElement('wapty-repeater-pane')
+export class WaptyRepeaterPane extends LitElement {
+  @property({ attribute: false }) tab!: RepeaterTab;
+
+  @property({ attribute: false }) tabState!: TabLocalState;
+
+  @property({ type: Boolean }) followRedirects = false;
+
+  @property({ type: Boolean }) keepContentLength = false;
+
+  @property({ type: Boolean }) recordInHistory = true;
+
+  @property({ type: Boolean }) sending = false;
+
+  @property({ type: String }) errorMsg = '';
+
+  @property({ type: Number }) revision = 0;
+
+  static styles = css`
+    :host {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      width: 100%;
+      min-height: 0;
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
+    }
+    .target-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      background: var(--wapty-surface, #ffffff);
+      border-bottom: 1px solid var(--wapty-border, #e2e8f0);
+      flex-wrap: wrap;
+      flex: 0 0 auto;
+    }
+    .target-bar select,
+    .target-bar input[type='text'],
+    .target-bar input[type='number'] {
+      font-family: inherit;
+      font-size: 13px;
+      padding: 5px 8px;
+      border: 1px solid var(--wapty-border-strong, #cbd5e1);
+      border-radius: 5px;
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
+    }
+    .target-bar input.host {
+      min-width: 180px;
+      flex: 1 1 180px;
+      max-width: 340px;
+    }
+    .target-bar input.port {
+      width: 78px;
+    }
+    .send-btn {
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 5px 16px;
+      border: 1px solid var(--wapty-accent, #1d4ed8);
+      border-radius: 5px;
+      background: var(--wapty-accent, #1d4ed8);
+      color: #ffffff;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    .send-btn:hover:not(:disabled) {
+      background: var(--wapty-accent-hover, #1e40af);
+    }
+    .send-btn:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+    .nav-btn {
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 5px 9px;
+      border: 1px solid var(--wapty-border-strong, #cbd5e1);
+      border-radius: 5px;
+      background: var(--wapty-surface-alt, #f8fafc);
+      color: var(--wapty-text, #0f172a);
+      cursor: pointer;
+    }
+    .nav-btn:hover:not(:disabled) {
+      background: var(--wapty-surface-hover, #f1f5f9);
+    }
+    .nav-btn:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    label.check {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      color: var(--wapty-text-secondary, #334155);
+      user-select: none;
+      cursor: pointer;
+    }
+    .meta-pills {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-left: auto;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .pill {
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--wapty-surface-alt, #f8fafc);
+      border: 1px solid var(--wapty-border, #e2e8f0);
+      color: var(--wapty-text-secondary, #334155);
+      font-weight: 600;
+    }
+    .pill.s-2xx {
+      background: #dcfce7;
+      border-color: #86efac;
+      color: #166534;
+    }
+    .pill.s-3xx {
+      background: #dbeafe;
+      border-color: #93c5fd;
+      color: #1e40af;
+    }
+    .pill.s-4xx {
+      background: #fef3c7;
+      border-color: #fcd34d;
+      color: #92400e;
+    }
+    .pill.s-5xx {
+      background: #fee2e2;
+      border-color: #fca5a5;
+      color: #991b1b;
+    }
+    .error-banner {
+      padding: 6px 12px;
+      background: var(--wapty-danger-bg, #fef2f2);
+      color: var(--wapty-danger, #b91c1c);
+      font-size: 12px;
+      border-bottom: 1px solid var(--wapty-danger-border, #fca5a5);
+      flex: 0 0 auto;
+    }
+    .split-area {
+      flex: 1;
+      min-height: 0;
+      width: 100%;
+    }
+    .pane {
+      height: 100%;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+  `;
+
+  private _emit(name: string, detail?: unknown) {
+    this.dispatchEvent(
+      new CustomEvent(name, { detail, bubbles: true, composed: true }),
+    );
+  }
+
+  render() {
+    const st = this.tabState;
+    if (!st || !this.tab) return html``;
+    const activeEx =
+      st.historyIndex >= 0 ? st.exchanges[st.historyIndex] : null;
+
+    return html`
+      <div class="target-bar">
+        <select
+          aria-label="Target scheme"
+          .value=${st.scheme}
+          @change=${(e: Event) => {
+            st.scheme = (e.target as HTMLSelectElement).value;
+            this._emit('pane-change');
+          }}
+        >
+          <option value="https">https</option>
+          <option value="http">http</option>
+        </select>
+        <input
+          class="host"
+          type="text"
+          aria-label="Target host"
+          placeholder="Target host (e.g. example.com)"
+          .value=${st.host}
+          @input=${(e: Event) => {
+            st.host = (e.target as HTMLInputElement).value;
+            this._emit('pane-change');
+          }}
+        />
+        <input
+          class="port"
+          type="number"
+          aria-label="Target port"
+          placeholder="Port"
+          .value=${st.port}
+          @input=${(e: Event) => {
+            st.port = (e.target as HTMLInputElement).value;
+            this._emit('pane-change');
+          }}
+        />
+        <button
+          type="button"
+          class="send-btn"
+          ?disabled=${this.sending}
+          @click=${() => this._emit('pane-send', { tab: this.tab })}
+        >
+          ${this.sending ? 'Sending...' : 'Send'}
+        </button>
+
+        <button
+          type="button"
+          class="nav-btn"
+          aria-label="Previous exchange"
+          ?disabled=${st.historyIndex <= 0}
+          @click=${() => this._emit('pane-step', { tab: this.tab, delta: -1 })}
+        >
+          ← Prev
+        </button>
+        <button
+          type="button"
+          class="nav-btn"
+          aria-label="Next exchange"
+          ?disabled=${st.historyIndex < 0 ||
+          st.historyIndex >= st.exchanges.length - 1}
+          @click=${() => this._emit('pane-step', { tab: this.tab, delta: 1 })}
+        >
+          Next →
+        </button>
+        <button
+          type="button"
+          class="nav-btn"
+          ?disabled=${!st.rawRequest}
+          @click=${() => {
+            const portNum = st.port.trim() ? parseInt(st.port.trim(), 10) : 0;
+            this._emit('send-to-fuzzer', {
+              scheme: st.scheme,
+              host: st.host.trim(),
+              port: Number.isNaN(portNum) ? 0 : portNum,
+              rawRequest: st.rawRequest,
+            });
+          }}
+        >
+          Send to Fuzzer
+        </button>
+
+        <label class="check">
+          <input
+            type="checkbox"
+            .checked=${this.followRedirects}
+            @change=${(e: Event) =>
+              this._emit('pane-opt', {
+                key: 'followRedirects',
+                value: (e.target as HTMLInputElement).checked,
+              })}
+          />
+          Follow redirects
+        </label>
+        <label class="check">
+          <input
+            type="checkbox"
+            .checked=${!this.keepContentLength}
+            @change=${(e: Event) =>
+              this._emit('pane-opt', {
+                key: 'keepContentLength',
+                value: !(e.target as HTMLInputElement).checked,
+              })}
+          />
+          Auto Content-Length
+        </label>
+        <label class="check">
+          <input
+            type="checkbox"
+            .checked=${this.recordInHistory}
+            @change=${(e: Event) =>
+              this._emit('pane-opt', {
+                key: 'recordInHistory',
+                value: (e.target as HTMLInputElement).checked,
+              })}
+          />
+          Log to History
+        </label>
+
+        <div class="meta-pills">
+          ${st.exchanges.length > 0
+            ? html`<span class="pill"
+                >${st.historyIndex + 1} / ${st.exchanges.length}</span
+              >`
+            : ''}
+          ${activeEx
+            ? html`
+                <span class="pill ${statusClass(activeEx.StatusCode)}"
+                  >Status ${activeEx.StatusCode}</span
+                >
+                <span class="pill">${formatBytes(activeEx.ResponseBytes)}</span>
+                <span class="pill">${activeEx.DurationMS} ms</span>
+              `
+            : ''}
+        </div>
+      </div>
+
+      ${this.errorMsg
+        ? html`<div class="error-banner">${this.errorMsg}</div>`
+        : ''}
+
+      <div class="split-area">
+        <wtk-divider direction="vertical">
+          <div slot="primary" class="pane">
+            <wtk-http-editor
+              title="Request"
+              shortcutHint="Ctrl+Enter: Send"
+              placeholder="Write or paste a raw HTTP request..."
+              .original=${this.tab.RawRequest}
+              .value=${st.rawRequest}
+              @value-change=${(e: CustomEvent<{ value: string }>) => {
+                st.rawRequest = e.detail.value;
+                this._emit('pane-change');
+              }}
+              @editor-forward=${() =>
+                this._emit('pane-send', { tab: this.tab })}
+            ></wtk-http-editor>
+          </div>
+          <div slot="secondary" class="pane">
+            <wtk-http-viewer
+              title="Response"
+              mode="response"
+              emptyText="Click Send (or press Ctrl+Enter) to view the HTTP response."
+              .original=${activeEx?.RawResponse ?? ''}
+              .loading=${this.sending}
+            ></wtk-http-viewer>
+          </div>
+        </wtk-divider>
+      </div>
+    `;
+  }
+}
+
 @customElement('wapty-repeater-view')
 export class WaptyRepeaterView extends LitElement {
   @property({ type: Boolean }) autoLoad = true;
@@ -47,6 +408,8 @@ export class WaptyRepeaterView extends LitElement {
 
   @state() private errorMsg = '';
 
+  @state() private revision = 0;
+
   private readonly tabState = new Map<number, TabLocalState>();
 
   static styles = css`
@@ -56,7 +419,8 @@ export class WaptyRepeaterView extends LitElement {
       height: 100%;
       width: 100%;
       min-height: 0;
-      background: #ffffff;
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
     }
     wtk-tabs {
       flex: 1;
@@ -64,115 +428,38 @@ export class WaptyRepeaterView extends LitElement {
       border: none;
       border-radius: 0;
     }
-    .tab-workspace {
-      display: flex;
-      flex-direction: column;
-      height: 100%;
-      width: 100%;
-      min-height: 0;
-    }
-    .target-bar {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 8px 12px;
-      background: #ffffff;
-      border-bottom: 1px solid #d9e2ec;
-      flex-wrap: wrap;
-    }
-    .target-bar select,
-    .target-bar input[type='text'],
-    .target-bar input[type='number'] {
-      font-size: 13px;
-      padding: 5px 8px;
-      border: 1px solid #bcccdc;
-      border-radius: 4px;
-      background: #ffffff;
-      color: #102a43;
-    }
-    .target-bar input.host {
-      min-width: 180px;
-      flex: 1 1 180px;
-    }
-    .target-bar input.port {
-      width: 76px;
-    }
     .send-btn {
+      font-family: inherit;
       font-size: 13px;
-      font-weight: 700;
-      padding: 6px 16px;
-      border: 1px solid #0d47a1;
-      border-radius: 4px;
-      background: #1565c0;
+      font-weight: 600;
+      padding: 7px 16px;
+      border: 1px solid var(--wapty-accent, #1d4ed8);
+      border-radius: 5px;
+      background: var(--wapty-accent, #1d4ed8);
       color: #ffffff;
       cursor: pointer;
     }
-    .send-btn:disabled {
-      opacity: 0.5;
-      cursor: default;
-    }
-    .nav-btn {
-      font-size: 12px;
-      padding: 4px 8px;
-      border: 1px solid #bcccdc;
-      border-radius: 4px;
-      background: #f0f4f8;
-      color: #102a43;
-      cursor: pointer;
-    }
-    .nav-btn:disabled {
-      opacity: 0.45;
-      cursor: default;
-    }
-    label.check {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      font-size: 12px;
-      color: #243b53;
-      user-select: none;
-    }
-    .meta-pills {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      margin-left: auto;
-      font-size: 12px;
-      color: #243b53;
-    }
-    .pill {
-      padding: 2px 7px;
-      border-radius: 10px;
-      background: #f0f4f8;
-      border: 1px solid #d9e2ec;
-      font-weight: 600;
+    .send-btn:hover {
+      background: var(--wapty-accent-hover, #1e40af);
     }
     .error-banner {
       padding: 6px 12px;
-      background: #ffebee;
-      color: #b71c1c;
+      background: var(--wapty-danger-bg, #fef2f2);
+      color: var(--wapty-danger, #b91c1c);
       font-size: 12px;
-      border-bottom: 1px solid #ffcdd2;
-    }
-    .split-area {
-      flex: 1;
-      min-height: 0;
-      width: 100%;
-    }
-    .pane {
-      height: 100%;
-      width: 100%;
-      display: flex;
-      flex-direction: column;
+      border-bottom: 1px solid var(--wapty-danger-border, #fca5a5);
     }
     .empty-state {
-      padding: 24px;
-      color: #486581;
+      padding: 48px 24px;
+      color: var(--wapty-text-muted, #475569);
       font-size: 14px;
       display: flex;
       flex-direction: column;
-      align-items: flex-start;
-      gap: 12px;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      gap: 14px;
+      flex: 1;
     }
   `;
 
@@ -212,6 +499,7 @@ export class WaptyRepeaterView extends LitElement {
         this.activeIndex = Math.min(this.activeIndex, this.tabs.length - 1);
         await this._loadHistoryForTab(this.tabs[this.activeIndex].ID);
       }
+      this.revision += 1;
     } catch (err) {
       this.errorMsg =
         err instanceof Error ? err.message : 'Failed to load Repeater tabs';
@@ -226,7 +514,7 @@ export class WaptyRepeaterView extends LitElement {
       st.exchanges = res.Exchanges || [];
       st.historyIndex = st.exchanges.length - 1;
       st.loadedHistory = true;
-      this.requestUpdate();
+      this.revision += 1;
     } catch (err) {
       this.errorMsg =
         err instanceof Error ? err.message : 'Failed to load tab history';
@@ -242,7 +530,7 @@ export class WaptyRepeaterView extends LitElement {
       const st = this._ensureLocalState(tab);
       st.loadedHistory = true;
       this.activeIndex = this.tabs.length - 1;
-      this.requestUpdate();
+      this.revision += 1;
     } catch (err) {
       this.errorMsg =
         err instanceof Error ? err.message : 'Failed to create Repeater tab';
@@ -305,7 +593,7 @@ export class WaptyRepeaterView extends LitElement {
       st.port = ex.Port > 0 ? String(ex.Port) : '';
       st.rawRequest = ex.RawRequest;
     }
-    this.requestUpdate();
+    this.revision += 1;
   }
 
   private async _send(tab: RepeaterTab) {
@@ -329,7 +617,7 @@ export class WaptyRepeaterView extends LitElement {
       st.exchanges = [...st.exchanges, res.Exchange];
       st.historyIndex = st.exchanges.length - 1;
       this.tabs = this.tabs.map(t => (t.ID === tab.ID ? res.Tab : t));
-      this.requestUpdate();
+      this.revision += 1;
     } catch (err) {
       this.errorMsg =
         err instanceof Error ? err.message : 'Failed to send request';
@@ -338,155 +626,17 @@ export class WaptyRepeaterView extends LitElement {
     }
   }
 
-  private _renderTabContent(tab: RepeaterTab) {
-    const st = this._ensureLocalState(tab);
-    const activeEx =
-      st.historyIndex >= 0 ? st.exchanges[st.historyIndex] : null;
-
-    return html`
-      <div class="tab-workspace">
-        <div class="target-bar">
-          <select
-            aria-label="Target scheme"
-            .value=${st.scheme}
-            @change=${(e: Event) => {
-              st.scheme = (e.target as HTMLSelectElement).value;
-              this.requestUpdate();
-            }}
-          >
-            <option value="https">https</option>
-            <option value="http">http</option>
-          </select>
-          <input
-            class="host"
-            type="text"
-            aria-label="Target host"
-            placeholder="Target host (e.g. example.com)"
-            .value=${st.host}
-            @input=${(e: Event) => {
-              st.host = (e.target as HTMLInputElement).value;
-              this.requestUpdate();
-            }}
-          />
-          <input
-            class="port"
-            type="number"
-            aria-label="Target port"
-            placeholder="Port"
-            .value=${st.port}
-            @input=${(e: Event) => {
-              st.port = (e.target as HTMLInputElement).value;
-              this.requestUpdate();
-            }}
-          />
-          <button
-            type="button"
-            class="send-btn"
-            ?disabled=${this.sending}
-            @click=${() => this._send(tab)}
-          >
-            ${this.sending ? 'Sending...' : 'Send'}
-          </button>
-
-          <button
-            type="button"
-            class="nav-btn"
-            aria-label="Previous exchange"
-            ?disabled=${st.historyIndex <= 0}
-            @click=${() => this._stepHistory(tab, -1)}
-          >
-            ← Prev
-          </button>
-          <button
-            type="button"
-            class="nav-btn"
-            aria-label="Next exchange"
-            ?disabled=${st.historyIndex < 0 ||
-            st.historyIndex >= st.exchanges.length - 1}
-            @click=${() => this._stepHistory(tab, 1)}
-          >
-            Next →
-          </button>
-
-          <label class="check">
-            <input
-              type="checkbox"
-              .checked=${this.followRedirects}
-              @change=${(e: Event) => {
-                this.followRedirects = (e.target as HTMLInputElement).checked;
-              }}
-            />
-            Follow redirects
-          </label>
-          <label class="check">
-            <input
-              type="checkbox"
-              .checked=${!this.keepContentLength}
-              @change=${(e: Event) => {
-                this.keepContentLength = !(e.target as HTMLInputElement)
-                  .checked;
-              }}
-            />
-            Auto Content-Length
-          </label>
-          <label class="check">
-            <input
-              type="checkbox"
-              .checked=${this.recordInHistory}
-              @change=${(e: Event) => {
-                this.recordInHistory = (e.target as HTMLInputElement).checked;
-              }}
-            />
-            Log to History
-          </label>
-
-          <div class="meta-pills">
-            ${st.exchanges.length > 0
-              ? html`<span class="pill"
-                  >${st.historyIndex + 1} / ${st.exchanges.length}</span
-                >`
-              : ''}
-            ${activeEx
-              ? html`
-                  <span class="pill">Status ${activeEx.StatusCode}</span>
-                  <span class="pill">${activeEx.ResponseBytes} B</span>
-                  <span class="pill">${activeEx.DurationMS} ms</span>
-                `
-              : ''}
-          </div>
-        </div>
-
-        ${this.errorMsg
-          ? html`<div class="error-banner">${this.errorMsg}</div>`
-          : ''}
-
-        <div class="split-area">
-          <wtk-divider direction="vertical">
-            <div slot="primary" class="pane">
-              <wtk-http-editor
-                title="Request"
-                .original=${tab.RawRequest}
-                .value=${st.rawRequest}
-                @value-change=${(e: CustomEvent<{ value: string }>) => {
-                  st.rawRequest = e.detail.value;
-                  this.requestUpdate();
-                }}
-                @editor-forward=${() => this._send(tab)}
-              ></wtk-http-editor>
-            </div>
-            <div slot="secondary" class="pane">
-              <wtk-http-viewer
-                title="Response"
-                mode="response"
-                .original=${activeEx?.RawResponse ?? ''}
-                .loading=${this.sending}
-              ></wtk-http-viewer>
-            </div>
-          </wtk-divider>
-        </div>
-      </div>
-    `;
-  }
+  private _onPaneOpt = (
+    e: CustomEvent<{ key: string; value: boolean }>,
+  ) => {
+    if (e.detail.key === 'followRedirects') {
+      this.followRedirects = e.detail.value;
+    } else if (e.detail.key === 'keepContentLength') {
+      this.keepContentLength = e.detail.value;
+    } else if (e.detail.key === 'recordInHistory') {
+      this.recordInHistory = e.detail.value;
+    }
+  };
 
   render() {
     if (this.tabs.length === 0) {
@@ -510,10 +660,24 @@ export class WaptyRepeaterView extends LitElement {
       `;
     }
 
-    const tabData: TabData[] = this.tabs.map(tab => ({
-      label: tab.Name,
-      content: () => this._renderTabContent(tab),
-    }));
+    const tabData: TabData[] = this.tabs.map(tab => {
+      const st = this._ensureLocalState(tab);
+      return {
+        label: tab.Name,
+        content: () => html`
+          <wapty-repeater-pane
+            .tab=${tab}
+            .tabState=${st}
+            .followRedirects=${this.followRedirects}
+            .keepContentLength=${this.keepContentLength}
+            .recordInHistory=${this.recordInHistory}
+            .sending=${this.sending}
+            .errorMsg=${this.errorMsg}
+            .revision=${this.revision}
+          ></wapty-repeater-pane>
+        `,
+      };
+    });
 
     return html`
       <wtk-tabs
@@ -526,6 +690,14 @@ export class WaptyRepeaterView extends LitElement {
         @tab-add=${() => this.openNewTab()}
         @tab-rename=${this._onTabRename}
         @tab-close=${this._onTabClose}
+        @pane-change=${() => {
+          this.revision += 1;
+        }}
+        @pane-send=${(e: CustomEvent<{ tab: RepeaterTab }>) =>
+          this._send(e.detail.tab)}
+        @pane-step=${(e: CustomEvent<{ tab: RepeaterTab; delta: number }>) =>
+          this._stepHistory(e.detail.tab, e.detail.delta)}
+        @pane-opt=${this._onPaneOpt}
       ></wtk-tabs>
     `;
   }

@@ -70,50 +70,74 @@ export class WaptyInterceptView extends LitElement {
       height: 100%;
       width: 100%;
       min-height: 0;
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
     }
     .control-bar {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
       padding: 8px 12px;
-      background: #ffffff;
-      border-bottom: 1px solid #d9e2ec;
+      background: var(--wapty-surface, #ffffff);
+      border-bottom: 1px solid var(--wapty-border, #e2e8f0);
       flex-wrap: wrap;
     }
     .toggle-btn {
+      font-family: inherit;
       font-size: 13px;
       font-weight: 700;
       padding: 6px 14px;
-      border-radius: 4px;
-      border: 1px solid #9fb3c8;
+      border-radius: 5px;
+      border: 1px solid var(--wapty-border-strong, #cbd5e1);
       cursor: pointer;
-      background: #f0f4f8;
-      color: #102a43;
+      background: var(--wapty-surface-alt, #f8fafc);
+      color: var(--wapty-text, #0f172a);
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .toggle-btn:hover {
+      background: var(--wapty-surface-hover, #f1f5f9);
     }
     .toggle-btn.on {
-      background: #c62828;
-      border-color: #b71c1c;
+      background: #dc2626;
+      border-color: #b91c1c;
       color: #ffffff;
+    }
+    .toggle-btn.on:hover {
+      background: #b91c1c;
     }
     .action-btn {
-      font-size: 13px;
+      font-family: inherit;
+      font-size: 12.5px;
       padding: 6px 12px;
-      border-radius: 4px;
-      border: 1px solid #bcccdc;
-      background: #f0f4f8;
-      color: #102a43;
+      border-radius: 5px;
+      border: 1px solid var(--wapty-border-strong, #cbd5e1);
+      background: var(--wapty-surface-alt, #f8fafc);
+      color: var(--wapty-text, #0f172a);
       cursor: pointer;
       font-weight: 600;
+      transition: background 0.15s;
+    }
+    .action-btn:hover:not(:disabled) {
+      background: var(--wapty-surface-hover, #f1f5f9);
     }
     .action-btn.primary {
-      background: #1565c0;
-      border-color: #0d47a1;
+      background: var(--wapty-accent, #1d4ed8);
+      border-color: var(--wapty-accent, #1d4ed8);
       color: #ffffff;
     }
+    .action-btn.primary:hover:not(:disabled) {
+      background: var(--wapty-accent-hover, #1e40af);
+    }
     .action-btn.danger {
-      background: #ffffff;
-      border-color: #d32f2f;
-      color: #b71c1c;
+      background: var(--wapty-surface, #ffffff);
+      border-color: var(--wapty-danger-border, #fca5a5);
+      color: var(--wapty-danger, #b91c1c);
+    }
+    .action-btn.danger:hover:not(:disabled) {
+      background: var(--wapty-danger-bg, #fef2f2);
     }
     .action-btn:disabled {
       opacity: 0.45;
@@ -122,18 +146,19 @@ export class WaptyInterceptView extends LitElement {
     label.check {
       display: inline-flex;
       align-items: center;
-      gap: 4px;
-      font-size: 13px;
-      color: #243b53;
+      gap: 5px;
+      font-size: 12.5px;
+      color: var(--wapty-text-secondary, #334155);
       user-select: none;
+      cursor: pointer;
     }
     .spacer {
       flex: 1;
     }
     .rules-panel {
       padding: 10px 12px;
-      background: #f8fafc;
-      border-bottom: 1px solid #d9e2ec;
+      background: var(--wapty-surface-alt, #f8fafc);
+      border-bottom: 1px solid var(--wapty-border, #e2e8f0);
       font-size: 13px;
     }
     .rules-form {
@@ -145,12 +170,13 @@ export class WaptyInterceptView extends LitElement {
     }
     .rules-form input,
     .rules-form select {
+      font-family: inherit;
       font-size: 12px;
-      padding: 4px 8px;
-      border: 1px solid #bcccdc;
-      border-radius: 4px;
-      background: #ffffff;
-      color: #102a43;
+      padding: 5px 8px;
+      border: 1px solid var(--wapty-border-strong, #cbd5e1);
+      border-radius: 5px;
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
     }
     .rules-list {
       display: flex;
@@ -161,17 +187,17 @@ export class WaptyInterceptView extends LitElement {
       display: flex;
       align-items: center;
       gap: 8px;
-      padding: 4px 8px;
-      background: #ffffff;
-      border: 1px solid #d9e2ec;
-      border-radius: 4px;
+      padding: 5px 10px;
+      background: var(--wapty-surface, #ffffff);
+      border: 1px solid var(--wapty-border, #e2e8f0);
+      border-radius: 5px;
     }
     .error-banner {
       padding: 6px 12px;
-      background: #ffebee;
-      color: #b71c1c;
+      background: var(--wapty-danger-bg, #fef2f2);
+      color: var(--wapty-danger, #b91c1c);
       font-size: 12px;
-      border-bottom: 1px solid #ffcdd2;
+      border-bottom: 1px solid var(--wapty-danger-border, #fca5a5);
     }
     .workspace {
       flex: 1;
@@ -181,38 +207,39 @@ export class WaptyInterceptView extends LitElement {
     .queue-pane {
       height: 100%;
       overflow: auto;
-      background: #f8fafc;
-      border-right: 1px solid #d9e2ec;
+      background: var(--wapty-surface-alt, #f8fafc);
     }
     .queue-header {
-      padding: 8px 10px;
-      font-size: 12px;
+      padding: 8px 12px;
+      font-size: 11.5px;
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.04em;
-      color: #486581;
-      border-bottom: 1px solid #d9e2ec;
-      background: #f0f4f8;
+      color: var(--wapty-text-muted, #475569);
+      border-bottom: 1px solid var(--wapty-border, #e2e8f0);
+      background: var(--wapty-surface-alt, #f8fafc);
     }
     .queue-item {
       display: flex;
       flex-direction: column;
-      gap: 2px;
+      gap: 3px;
       width: 100%;
       text-align: left;
-      padding: 8px 10px;
+      padding: 9px 12px;
       border: none;
-      border-bottom: 1px solid #e4e7eb;
-      background: #ffffff;
+      border-left: 3px solid transparent;
+      border-bottom: 1px solid var(--wapty-border, #e2e8f0);
+      background: var(--wapty-surface, #ffffff);
       cursor: pointer;
-      color: #102a43;
+      color: var(--wapty-text, #0f172a);
       font-family: inherit;
     }
     .queue-item:hover {
-      background: #e3f2fd;
+      background: var(--wapty-row-hover, #eff6ff);
     }
     .queue-item.selected {
-      background: #bbdefb;
+      background: var(--wapty-row-selected, #dbeafe);
+      border-left-color: var(--wapty-accent, #1d4ed8);
     }
     .queue-top {
       display: flex;
@@ -225,32 +252,40 @@ export class WaptyInterceptView extends LitElement {
       font-size: 10px;
       font-weight: 700;
       text-transform: uppercase;
-      padding: 1px 5px;
-      border-radius: 3px;
-      background: #e3f2fd;
-      color: #0d47a1;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: #dbeafe;
+      color: #1e40af;
     }
     .phase-pill.response {
-      background: #e8f5e9;
-      color: #1b5e20;
+      background: #dcfce7;
+      color: #166534;
     }
     .queue-url {
       font-size: 12px;
-      color: #486581;
+      font-family: var(--wapty-font-mono, monospace);
+      color: var(--wapty-text-muted, #475569);
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
     .empty-queue {
-      padding: 16px 12px;
+      padding: 20px 14px;
       font-size: 13px;
-      color: #627d98;
+      line-height: 1.55;
+      color: var(--wapty-text-muted, #475569);
+    }
+    .kbd-hint {
+      margin-top: 10px;
+      font-size: 12px;
+      color: var(--wapty-text-muted, #475569);
     }
     .editor-pane {
       height: 100%;
       width: 100%;
       display: flex;
       flex-direction: column;
+      min-height: 0;
     }
   `;
 
@@ -675,16 +710,22 @@ export class WaptyInterceptView extends LitElement {
         : ''}
 
       <div class="workspace">
-        <wtk-divider direction="vertical">
+        <wtk-divider direction="vertical" .percentage=${28}>
           <div slot="primary" class="queue-pane">
             <div class="queue-header">
               Pending Queue (${st.Pending.length})
             </div>
             ${st.Pending.length === 0
               ? html`<div class="empty-queue">
-                  ${st.Enabled
-                    ? 'Waiting for matching proxy traffic...'
-                    : 'Interception is off. Turn it ON to pause requests or responses in flight.'}
+                  <div>
+                    ${st.Enabled
+                      ? 'Waiting for matching proxy traffic...'
+                      : 'Interception is off. Turn it ON to pause requests or responses in flight.'}
+                  </div>
+                  <div class="kbd-hint">
+                    Shortcuts: <strong>Ctrl+Enter</strong> Forward ·
+                    <strong>Ctrl+Shift+Backspace</strong> Drop
+                  </div>
                 </div>`
               : st.Pending.map(
                   p => html`

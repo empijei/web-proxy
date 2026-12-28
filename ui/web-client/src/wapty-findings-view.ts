@@ -54,7 +54,8 @@ export class WaptyFindingsView extends LitElement {
       flex-direction: column;
       height: 100%;
       width: 100%;
-      background: #f8fafc;
+      background: var(--wapty-bg, #f1f5f9);
+      color: var(--wapty-text, #0f172a);
       box-sizing: border-box;
       overflow: hidden;
     }
@@ -63,52 +64,69 @@ export class WaptyFindingsView extends LitElement {
       align-items: center;
       gap: 8px;
       padding: 8px 12px;
-      background: #ffffff;
-      border-bottom: 1px solid #d9e2ec;
+      background: var(--wapty-surface, #ffffff);
+      border-bottom: 1px solid var(--wapty-border, #e2e8f0);
       flex-wrap: wrap;
     }
     .toolbar select,
     .form input,
     .form select,
-    .form textarea {
+    .form textarea,
+    .card select {
       font-size: 13px;
       padding: 5px 8px;
-      border: 1px solid #bcccdc;
-      border-radius: 4px;
-      background: #ffffff;
-      color: #102a43;
+      border: 1px solid var(--wapty-border-strong, #cbd5e1);
+      border-radius: 5px;
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
       font-family: inherit;
     }
     button {
-      font-size: 13px;
-      padding: 5px 10px;
-      border: 1px solid #bcccdc;
-      border-radius: 4px;
-      background: #f0f4f8;
-      color: #102a43;
+      font-family: inherit;
+      font-size: 12.5px;
+      padding: 5px 11px;
+      border: 1px solid var(--wapty-border-strong, #cbd5e1);
+      border-radius: 5px;
+      background: var(--wapty-surface-alt, #f8fafc);
+      color: var(--wapty-text, #0f172a);
       cursor: pointer;
       font-weight: 600;
+      transition: background 0.15s;
+    }
+    button:hover {
+      background: var(--wapty-surface-hover, #f1f5f9);
     }
     button.primary {
-      background: #102a43;
-      border-color: #102a43;
+      background: var(--wapty-accent, #1d4ed8);
+      border-color: var(--wapty-accent, #1d4ed8);
       color: #ffffff;
     }
+    button.primary:hover {
+      background: var(--wapty-accent-hover, #1e40af);
+    }
     button.danger {
-      background: #ffffff;
-      border-color: #d32f2f;
-      color: #b71c1c;
+      background: var(--wapty-surface, #ffffff);
+      border-color: var(--wapty-danger-border, #fca5a5);
+      color: var(--wapty-danger, #b91c1c);
+    }
+    button.danger:hover {
+      background: var(--wapty-danger-bg, #fef2f2);
     }
     .spacer {
       flex: 1;
+    }
+    .count-label {
+      font-size: 12px;
+      color: var(--wapty-text-muted, #475569);
+      font-weight: 500;
     }
     .form {
       display: flex;
       flex-direction: column;
       gap: 8px;
-      padding: 12px;
-      background: #ffffff;
-      border-bottom: 1px solid #d9e2ec;
+      padding: 12px 16px;
+      background: var(--wapty-surface, #ffffff);
+      border-bottom: 1px solid var(--wapty-border, #e2e8f0);
     }
     .form-row {
       display: flex;
@@ -120,27 +138,44 @@ export class WaptyFindingsView extends LitElement {
     }
     .error-banner {
       padding: 6px 12px;
-      background: #ffebee;
-      color: #b71c1c;
+      background: var(--wapty-danger-bg, #fef2f2);
+      color: var(--wapty-danger, #b91c1c);
       font-size: 12px;
-      border-bottom: 1px solid #ffcdd2;
+      border-bottom: 1px solid var(--wapty-danger-border, #fca5a5);
     }
     .list {
       flex: 1;
       overflow: auto;
-      padding: 12px;
+      padding: 16px;
       display: flex;
       flex-direction: column;
       gap: 10px;
     }
     .card {
-      background: #ffffff;
-      border: 1px solid #d9e2ec;
+      background: var(--wapty-surface, #ffffff);
+      border: 1px solid var(--wapty-border, #e2e8f0);
+      border-left: 4px solid #64748b;
       border-radius: 6px;
-      padding: 12px 14px;
+      padding: 14px 16px;
       display: flex;
       flex-direction: column;
       gap: 8px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+    .card.border-critical {
+      border-left-color: #b91c1c;
+    }
+    .card.border-high {
+      border-left-color: #dc2626;
+    }
+    .card.border-medium {
+      border-left-color: #d97706;
+    }
+    .card.border-low {
+      border-left-color: #2563eb;
+    }
+    .card.border-info {
+      border-left-color: #475569;
     }
     .card-top {
       display: flex;
@@ -150,52 +185,54 @@ export class WaptyFindingsView extends LitElement {
     }
     .card-title {
       font-weight: 700;
-      font-size: 14px;
-      color: #102a43;
+      font-size: 14.5px;
+      color: var(--wapty-text, #0f172a);
     }
     .sev-pill {
       font-size: 11px;
       font-weight: 700;
       text-transform: uppercase;
-      padding: 2px 7px;
+      padding: 2px 8px;
       border-radius: 4px;
+      letter-spacing: 0.03em;
     }
     .sev-critical {
-      background: #b71c1c;
+      background: #991b1b;
       color: #ffffff;
     }
     .sev-high {
-      background: #d84315;
+      background: #c2410c;
       color: #ffffff;
     }
     .sev-medium {
-      background: #f57c00;
+      background: #b45309;
       color: #ffffff;
     }
     .sev-low {
-      background: #1565c0;
+      background: #1d4ed8;
       color: #ffffff;
     }
     .sev-info {
-      background: #486581;
+      background: #475569;
       color: #ffffff;
     }
     .author-pill {
       font-size: 11px;
-      padding: 2px 6px;
-      border-radius: 10px;
-      background: #e3f2fd;
-      color: #0d47a1;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #dbeafe;
+      color: #1e40af;
       font-weight: 600;
     }
     .author-pill.agent {
-      background: #ede7f6;
-      color: #4527a0;
+      background: #ede9fe;
+      color: #5b21b6;
     }
     .summary {
       margin: 0;
       font-size: 13px;
-      color: #243b53;
+      line-height: 1.5;
+      color: var(--wapty-text-secondary, #334155);
       white-space: pre-wrap;
     }
     .card-footer {
@@ -203,18 +240,23 @@ export class WaptyFindingsView extends LitElement {
       align-items: center;
       gap: 6px;
       flex-wrap: wrap;
+      padding-top: 2px;
     }
     .evidence-btn {
       font-size: 12px;
-      padding: 3px 8px;
-      background: #f0f4f8;
-      border: 1px solid #bcccdc;
-      color: #0d47a1;
+      padding: 3px 9px;
+      background: var(--wapty-surface-alt, #f8fafc);
+      border: 1px solid var(--wapty-border-strong, #cbd5e1);
+      color: var(--wapty-accent, #1d4ed8);
     }
     .empty {
-      color: #486581;
+      color: var(--wapty-text-muted, #475569);
+      background: var(--wapty-surface, #ffffff);
+      border: 1px dashed var(--wapty-border-strong, #cbd5e1);
+      border-radius: 8px;
       font-size: 13px;
-      padding: 16px;
+      padding: 32px 24px;
+      text-align: center;
     }
   `;
 
@@ -371,7 +413,7 @@ export class WaptyFindingsView extends LitElement {
           ${this.showForm ? 'Cancel' : '+ New Finding'}
         </button>
         <span class="spacer"></span>
-        <span style="font-size:12px;color:#486581;"
+        <span class="count-label"
           >${items.length} / ${this.findings.length} findings</span
         >
       </div>
@@ -440,7 +482,7 @@ export class WaptyFindingsView extends LitElement {
             </div>`
           : items.map(
               f => html`
-                <div class="card">
+                <div class="card border-${f.Severity}">
                   <div class="card-top">
                     <span class="sev-pill sev-${f.Severity}"
                       >${f.Severity}</span

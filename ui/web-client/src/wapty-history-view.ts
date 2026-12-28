@@ -139,112 +139,147 @@ export class WaptyHistoryView extends LitElement {
       height: 100%;
       width: 100%;
       min-height: 0;
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
     }
     .filter-bar {
       display: flex;
       align-items: center;
       gap: 8px;
       padding: 8px 12px;
-      background: #ffffff;
-      border-bottom: 1px solid #d9e2ec;
+      background: var(--wapty-surface, #ffffff);
+      border-bottom: 1px solid var(--wapty-border, #e2e8f0);
       flex-wrap: wrap;
     }
     .filter-bar input,
     .filter-bar select {
+      font-family: inherit;
       font-size: 13px;
-      padding: 5px 8px;
-      border: 1px solid #bcccdc;
-      border-radius: 4px;
-      background: #ffffff;
-      color: #102a43;
+      padding: 5px 9px;
+      border: 1px solid var(--wapty-border-strong, #cbd5e1);
+      border-radius: 5px;
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
     }
     .filter-bar input[type='search'] {
       min-width: 220px;
       flex: 1 1 220px;
     }
     .filter-bar button {
-      font-size: 13px;
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
       padding: 5px 10px;
-      border: 1px solid #bcccdc;
-      border-radius: 4px;
-      background: #f0f4f8;
-      color: #102a43;
+      border: 1px solid var(--wapty-border-strong, #cbd5e1);
+      border-radius: 5px;
+      background: var(--wapty-surface-alt, #f8fafc);
+      color: var(--wapty-text, #0f172a);
       cursor: pointer;
+      transition: background 0.15s;
     }
     .filter-bar button.primary {
-      background: #102a43;
+      background: var(--wapty-accent, #1d4ed8);
       color: #ffffff;
-      border-color: #102a43;
+      border-color: var(--wapty-accent, #1d4ed8);
+      font-weight: 600;
     }
-    .filter-bar button:hover {
-      filter: brightness(0.95);
+    .filter-bar button:hover:not(:disabled) {
+      background: var(--wapty-surface-hover, #f1f5f9);
+    }
+    .filter-bar button.primary:hover:not(:disabled) {
+      background: var(--wapty-accent-hover, #1e40af);
+    }
+    .filter-bar button:disabled {
+      opacity: 0.45;
+      cursor: default;
     }
     .filter-bar label.check {
       display: inline-flex;
       align-items: center;
-      gap: 4px;
-      font-size: 13px;
-      color: #243b53;
+      gap: 5px;
+      font-size: 12.5px;
+      color: var(--wapty-text-secondary, #334155);
       user-select: none;
+      cursor: pointer;
     }
     .status-pill {
       margin-left: auto;
       font-size: 12px;
-      color: #486581;
+      font-weight: 500;
+      color: var(--wapty-text-muted, #475569);
+      background: var(--wapty-surface-alt, #f8fafc);
+      border: 1px solid var(--wapty-border, #e2e8f0);
+      padding: 3px 10px;
+      border-radius: 999px;
       display: flex;
       align-items: center;
       gap: 6px;
+      font-variant-numeric: tabular-nums;
     }
     .dot {
       width: 8px;
       height: 8px;
       border-radius: 50%;
-      background: #9fb3c8;
+      background: #94a3b8;
       display: inline-block;
     }
     .dot.open {
-      background: #2e7d32;
+      background: #16a34a;
     }
     .dot.error {
-      background: #c62828;
+      background: #dc2626;
     }
     .error-banner {
       padding: 6px 12px;
-      background: #ffebee;
-      color: #b71c1c;
+      background: var(--wapty-danger-bg, #fef2f2);
+      color: var(--wapty-danger, #b91c1c);
       font-size: 12px;
-      border-bottom: 1px solid #ffcdd2;
+      border-bottom: 1px solid var(--wapty-danger-border, #fca5a5);
     }
     .annotate-bar {
       display: flex;
       align-items: center;
       gap: 6px;
       padding: 6px 12px;
-      background: #f8fafc;
-      border-bottom: 1px solid #d9e2ec;
+      background: var(--wapty-surface-alt, #f8fafc);
+      border-bottom: 1px solid var(--wapty-border, #e2e8f0);
       font-size: 12px;
       flex-wrap: wrap;
     }
+    .annotate-id {
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 4px;
+      background: var(--wapty-accent-soft, #dbeafe);
+      color: var(--wapty-accent-text, #1e3a8a);
+      font-variant-numeric: tabular-nums;
+    }
     .annotate-bar input,
     .annotate-bar select {
+      font-family: inherit;
       font-size: 12px;
-      padding: 4px 6px;
-      border: 1px solid #bcccdc;
-      border-radius: 4px;
-      background: #ffffff;
-      color: #102a43;
+      padding: 4px 8px;
+      border: 1px solid var(--wapty-border-strong, #cbd5e1);
+      border-radius: 5px;
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
     }
     .annotate-bar input.note {
       flex: 1 1 200px;
     }
     .annotate-bar button {
+      font-family: inherit;
       font-size: 12px;
-      padding: 4px 8px;
-      border: 1px solid #bcccdc;
-      border-radius: 4px;
-      background: #ffffff;
-      color: #102a43;
+      font-weight: 500;
+      padding: 4px 10px;
+      border: 1px solid var(--wapty-border-strong, #cbd5e1);
+      border-radius: 5px;
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
       cursor: pointer;
+    }
+    .annotate-bar button:hover {
+      background: var(--wapty-surface-hover, #f1f5f9);
     }
     .workspace {
       flex: 1;
@@ -256,7 +291,8 @@ export class WaptyHistoryView extends LitElement {
       width: 100%;
       display: flex;
       flex-direction: column;
-      background: #ffffff;
+      background: var(--wapty-surface, #ffffff);
+      min-height: 0;
     }
   `;
 
@@ -471,6 +507,42 @@ export class WaptyHistoryView extends LitElement {
     );
   }
 
+  private _sendToFuzzer() {
+    if (!this.selectedEntry) return;
+    const m = this.selectedEntry.Metadata;
+    const raw =
+      m.RequestEdited && this.selectedEntry.EditedRequest
+        ? this.selectedEntry.EditedRequest
+        : this.selectedEntry.OriginalRequest;
+    let host = m.Host;
+    let port = 0;
+    const colon = host.lastIndexOf(':');
+    if (colon > 0 && !host.endsWith(']')) {
+      const parsedPort = parseInt(host.slice(colon + 1), 10);
+      if (!Number.isNaN(parsedPort)) {
+        host = host.slice(0, colon);
+        port = parsedPort;
+      }
+    }
+    this.dispatchEvent(
+      new CustomEvent<{
+        scheme: string;
+        host: string;
+        port: number;
+        rawRequest: string;
+      }>('send-to-fuzzer', {
+        detail: {
+          scheme: m.Scheme || 'https',
+          host,
+          port,
+          rawRequest: raw,
+        },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+  }
+
   render() {
     const rows = this._displayedRows;
     const sseStatus = this.sse?.status ?? 'idle';
@@ -545,6 +617,13 @@ export class WaptyHistoryView extends LitElement {
         >
           Send to Repeater
         </button>
+        <button
+          type="button"
+          ?disabled=${!this.selectedEntry}
+          @click=${this._sendToFuzzer}
+        >
+          Send to Fuzzer
+        </button>
 
         <div class="status-pill">
           <span class="dot ${sseStatus}"></span>
@@ -565,7 +644,7 @@ export class WaptyHistoryView extends LitElement {
       ${this.selectedId !== null
         ? html`
             <form class="annotate-bar" @submit=${this._saveAnnotation}>
-              <strong>#${this.selectedId}</strong>
+              <span class="annotate-id">#${this.selectedId}</span>
               <input
                 type="text"
                 aria-label="Entry tags"
@@ -610,6 +689,9 @@ export class WaptyHistoryView extends LitElement {
               .headers=${TABLE_HEADERS}
               .rows=${rows}
               .selectedId=${this.selectedId}
+              .emptyMessage=${isSearchMode
+                ? 'No matching requests found.'
+                : 'No traffic captured yet. Configure your browser proxy to 127.0.0.1:8989 (and trust /ca.crt), or send a request from Repeater.'}
               @row-select=${this._onRowSelect}
             ></wtk-table>
           </div>

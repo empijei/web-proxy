@@ -34,6 +34,8 @@ export class WTKTable extends LitElement {
 
   @property({ type: Boolean }) sortable = true;
 
+  @property({ type: String }) emptyMessage = '';
+
   @state() private columnWidths: number[] = [];
 
   @state() private sortKey: string | null = null;
@@ -60,6 +62,8 @@ export class WTKTable extends LitElement {
       font-family: inherit;
       font-size: 13px;
       outline: none;
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
     }
     table {
       border-collapse: collapse;
@@ -73,7 +77,8 @@ export class WTKTable extends LitElement {
     }
     th,
     td {
-      border: 1px solid #e0e0e0;
+      border-bottom: 1px solid var(--wapty-border, #e2e8f0);
+      border-right: 1px solid var(--wapty-border, #e2e8f0);
       padding: 6px 10px;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -81,50 +86,128 @@ export class WTKTable extends LitElement {
       text-align: left;
       box-sizing: border-box;
     }
+    th:last-child,
+    td:last-child {
+      border-right: none;
+    }
     th {
       position: relative;
-      background-color: #f5f5f5;
+      background-color: var(--wapty-surface-alt, #f8fafc);
+      border-bottom: 1px solid var(--wapty-border-strong, #cbd5e1);
       user-select: none;
+      font-size: 11.5px;
       font-weight: 600;
-      color: #263238;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--wapty-text-muted, #475569);
     }
     th.sortable {
       cursor: pointer;
     }
     th.sortable:hover {
-      background-color: #ebebeb;
+      background-color: var(--wapty-surface-hover, #f1f5f9);
+      color: var(--wapty-text, #0f172a);
     }
     .sort-indicator {
       margin-left: 4px;
-      font-size: 10px;
-      color: #546e7a;
+      font-size: 9px;
+      color: var(--wapty-accent, #1d4ed8);
     }
     tbody tr {
       cursor: pointer;
       height: 33px;
+      transition: background-color 0.08s;
     }
     tbody tr:nth-child(even) {
-      background-color: #fafafa;
+      background-color: var(--wapty-row-alt, #f8fafc);
     }
     tbody tr:hover {
-      background-color: #e3f2fd;
+      background-color: var(--wapty-row-hover, #eff6ff);
     }
     tbody tr.highlight-yellow {
-      background-color: #fff8e1;
+      background-color: var(--wapty-hl-yellow, #fef9c3);
     }
     tbody tr.highlight-red {
-      background-color: #ffebee;
+      background-color: var(--wapty-hl-red, #fee2e2);
     }
     tbody tr.highlight-green {
-      background-color: #e8f5e9;
+      background-color: var(--wapty-hl-green, #dcfce7);
     }
     tbody tr.highlight-blue {
-      background-color: #e3f2fd;
+      background-color: var(--wapty-hl-blue, #dbeafe);
     }
     tbody tr.selected {
-      background-color: #bbdefb;
-      color: #0d47a1;
+      background-color: var(--wapty-row-selected, #dbeafe);
+      color: var(--wapty-row-selected-text, #1e3a8a);
       font-weight: 500;
+    }
+    td.num {
+      font-variant-numeric: tabular-nums;
+    }
+    .cell-pill {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 4px;
+      line-height: 1.4;
+      font-variant-numeric: tabular-nums;
+    }
+    .m-get {
+      background: #dbeafe;
+      color: #1e40af;
+    }
+    .m-post {
+      background: #dcfce7;
+      color: #166534;
+    }
+    .m-put,
+    .m-patch {
+      background: #fef3c7;
+      color: #92400e;
+    }
+    .m-delete {
+      background: #fee2e2;
+      color: #991b1b;
+    }
+    .m-other {
+      background: #e2e8f0;
+      color: #334155;
+    }
+    .s-2xx {
+      background: #dcfce7;
+      color: #166534;
+    }
+    .s-3xx {
+      background: #dbeafe;
+      color: #1e40af;
+    }
+    .s-4xx {
+      background: #fef3c7;
+      color: #92400e;
+    }
+    .s-5xx {
+      background: #fee2e2;
+      color: #991b1b;
+    }
+    .p-agent {
+      background: #ede9fe;
+      color: #5b21b6;
+    }
+    .p-edited {
+      background: #fef3c7;
+      color: #92400e;
+    }
+    .p-interesting {
+      background: #fef3c7;
+      color: #92400e;
+    }
+    .empty-state {
+      padding: 40px 24px;
+      text-align: center;
+      color: var(--wapty-text-muted, #475569);
+      font-size: 13px;
+      line-height: 1.6;
     }
     tr.spacer,
     tr.spacer:hover {
@@ -148,7 +231,7 @@ export class WTKTable extends LitElement {
     }
     .resizer:hover,
     .resizer.active {
-      background-color: #2196f3;
+      background-color: var(--wapty-accent, #1d4ed8);
     }
   `;
 
@@ -281,6 +364,52 @@ export class WTKTable extends LitElement {
     document.removeEventListener('mouseup', this._onMouseUp);
   };
 
+  private _renderCell(key: string, val: unknown) {
+    if (val === undefined || val === null || val === '') {
+      return '';
+    }
+    const str = String(val);
+    if (key === 'Method') {
+      const upper = str.toUpperCase();
+      const cls =
+        upper === 'GET'
+          ? 'm-get'
+          : upper === 'POST'
+            ? 'm-post'
+            : upper === 'PUT' || upper === 'PATCH'
+              ? 'm-put'
+              : upper === 'DELETE'
+                ? 'm-delete'
+                : 'm-other';
+      return html`<span class="cell-pill ${cls}">${str}</span>`;
+    }
+    if (key === 'StatusCode') {
+      const code = Number(val);
+      if (!Number.isNaN(code) && code > 0) {
+        const cls =
+          code >= 500
+            ? 's-5xx'
+            : code >= 400
+              ? 's-4xx'
+              : code >= 300
+                ? 's-3xx'
+                : 's-2xx';
+        return html`<span class="cell-pill ${cls}">${str}</span>`;
+      }
+      return html`<span class="cell-pill s-5xx">${str}</span>`;
+    }
+    if (key === 'ProxyName' && str.startsWith('agent:')) {
+      return html`<span class="cell-pill p-agent">${str}</span>`;
+    }
+    if (key === 'Edited') {
+      return html`<span class="cell-pill p-edited">${str}</span>`;
+    }
+    if (key === 'Flag' && str === 'Interesting') {
+      return html`<span class="cell-pill p-interesting">${str}</span>`;
+    }
+    return val;
+  }
+
   render() {
     const allRows = this._sortedRows;
     const useVirtual =
@@ -359,8 +488,17 @@ export class WTKTable extends LitElement {
               >
                 ${this.headers.map(
                   header => html`
-                    <td title="${String(row[header.Key] ?? '')}">
-                      ${row[header.Key]}
+                    <td
+                      class="${header.Key === 'ID' ||
+                      header.Key === 'ResponseBytes' ||
+                      header.Key === 'LengthDelta' ||
+                      header.Key === 'DurationMS' ||
+                      header.Key === 'Time'
+                        ? 'num'
+                        : ''}"
+                      title="${String(row[header.Key] ?? '')}"
+                    >
+                      ${this._renderCell(header.Key, row[header.Key])}
                     </td>
                   `,
                 )}
@@ -377,6 +515,9 @@ export class WTKTable extends LitElement {
             : ''}
         </tbody>
       </table>
+      ${allRows.length === 0 && this.emptyMessage
+        ? html`<div class="empty-state">${this.emptyMessage}</div>`
+        : ''}
     `;
   }
 }

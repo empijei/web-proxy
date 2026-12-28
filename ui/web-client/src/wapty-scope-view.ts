@@ -39,120 +39,147 @@ export class WaptyScopeView extends LitElement {
       flex-direction: column;
       height: 100%;
       width: 100%;
-      background: #ffffff;
+      background: var(--wapty-bg, #f1f5f9);
+      color: var(--wapty-text, #0f172a);
       box-sizing: border-box;
       overflow: auto;
-      padding: 16px;
-      gap: 16px;
+      padding: 16px 20px;
+      gap: 14px;
     }
     h2 {
       margin: 0;
       font-size: 16px;
-      color: #102a43;
+      color: var(--wapty-text, #0f172a);
     }
     .subtitle {
       margin: 4px 0 0 0;
       font-size: 13px;
-      color: #486581;
+      color: var(--wapty-text-muted, #475569);
     }
     .settings-row {
-      padding: 10px 12px;
-      background: #f0f4f8;
-      border: 1px solid #d9e2ec;
-      border-radius: 6px;
+      padding: 11px 14px;
+      background: var(--wapty-surface, #ffffff);
+      border: 1px solid var(--wapty-border, #e2e8f0);
+      border-radius: 8px;
       display: flex;
       align-items: center;
       gap: 10px;
       font-size: 13px;
-      color: #102a43;
+      color: var(--wapty-text, #0f172a);
+      cursor: pointer;
     }
     .add-form {
       display: flex;
       align-items: center;
       gap: 8px;
       flex-wrap: wrap;
-      padding: 12px;
-      background: #f8fafc;
-      border: 1px solid #d9e2ec;
-      border-radius: 6px;
+      padding: 12px 14px;
+      background: var(--wapty-surface, #ffffff);
+      border: 1px solid var(--wapty-border, #e2e8f0);
+      border-radius: 8px;
     }
     .add-form input,
     .add-form select {
+      font-family: inherit;
       font-size: 13px;
-      padding: 6px 8px;
-      border: 1px solid #bcccdc;
-      border-radius: 4px;
-      background: #ffffff;
-      color: #102a43;
+      padding: 6px 9px;
+      border: 1px solid var(--wapty-border-strong, #cbd5e1);
+      border-radius: 5px;
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
     }
     .add-form input.host {
       min-width: 240px;
       flex: 1 1 240px;
     }
     button {
-      font-size: 13px;
+      font-family: inherit;
+      font-size: 12.5px;
       padding: 6px 12px;
-      border: 1px solid #bcccdc;
-      border-radius: 4px;
-      background: #f0f4f8;
-      color: #102a43;
+      border: 1px solid var(--wapty-border-strong, #cbd5e1);
+      border-radius: 5px;
+      background: var(--wapty-surface-alt, #f8fafc);
+      color: var(--wapty-text, #0f172a);
       cursor: pointer;
       font-weight: 600;
     }
     button.primary {
-      background: #102a43;
-      border-color: #102a43;
+      background: var(--wapty-accent, #1d4ed8);
+      border-color: var(--wapty-accent, #1d4ed8);
       color: #ffffff;
     }
+    button.primary:hover {
+      background: var(--wapty-accent-hover, #1e40af);
+    }
     button.danger {
-      background: #ffffff;
-      border-color: #d32f2f;
-      color: #b71c1c;
+      background: var(--wapty-surface, #ffffff);
+      border-color: var(--wapty-danger-border, #fca5a5);
+      color: var(--wapty-danger, #b91c1c);
+    }
+    button.danger:hover {
+      background: var(--wapty-danger-bg, #fef2f2);
     }
     .error-banner {
       padding: 8px 12px;
-      background: #ffebee;
-      color: #b71c1c;
+      background: var(--wapty-danger-bg, #fef2f2);
+      color: var(--wapty-danger, #b91c1c);
       font-size: 13px;
-      border-radius: 4px;
-      border: 1px solid #ffcdd2;
+      border-radius: 5px;
+      border: 1px solid var(--wapty-danger-border, #fca5a5);
     }
     table {
       width: 100%;
       border-collapse: collapse;
       font-size: 13px;
+      background: var(--wapty-surface, #ffffff);
+      border: 1px solid var(--wapty-border, #e2e8f0);
+      border-radius: 8px;
+      overflow: hidden;
     }
     th,
     td {
-      border: 1px solid #d9e2ec;
-      padding: 8px 10px;
+      border-bottom: 1px solid var(--wapty-border, #e2e8f0);
+      padding: 9px 12px;
       text-align: left;
     }
     th {
-      background: #f0f4f8;
-      color: #243b53;
+      background: var(--wapty-surface-alt, #f8fafc);
+      color: var(--wapty-text-muted, #475569);
+      font-size: 11.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
       font-weight: 600;
+    }
+    tbody tr:last-child td {
+      border-bottom: none;
+    }
+    tbody tr:hover {
+      background: var(--wapty-row-hover, #eff6ff);
     }
     .pill {
       display: inline-block;
       font-size: 11px;
       font-weight: 700;
-      padding: 2px 6px;
-      border-radius: 3px;
+      padding: 2px 7px;
+      border-radius: 4px;
       text-transform: uppercase;
     }
     .pill.include {
-      background: #e8f5e9;
-      color: #1b5e20;
+      background: #dcfce7;
+      color: #166534;
     }
     .pill.exclude {
-      background: #ffebee;
-      color: #b71c1c;
+      background: #fee2e2;
+      color: #991b1b;
     }
     .empty {
-      color: #627d98;
+      color: var(--wapty-text-muted, #475569);
+      background: var(--wapty-surface, #ffffff);
+      border: 1px dashed var(--wapty-border-strong, #cbd5e1);
+      border-radius: 8px;
       font-size: 13px;
-      padding: 12px 0;
+      padding: 24px;
+      text-align: center;
     }
   `;
 

@@ -23,22 +23,25 @@ export class WaptyAIView extends LitElement {
 
   @state() private errorMsg = '';
 
+  @state() private copiedKey = '';
+
   static styles = css`
     :host {
       display: flex;
       flex-direction: column;
       height: 100%;
       width: 100%;
-      background: #ffffff;
+      background: var(--wapty-bg, #f1f5f9);
+      color: var(--wapty-text, #0f172a);
       box-sizing: border-box;
       overflow: auto;
-      padding: 16px;
-      gap: 16px;
+      padding: 16px 20px;
+      gap: 14px;
     }
     h2,
     h3 {
-      margin: 0 0 6px 0;
-      color: #102a43;
+      margin: 0 0 4px 0;
+      color: var(--wapty-text, #0f172a);
     }
     h2 {
       font-size: 16px;
@@ -47,20 +50,22 @@ export class WaptyAIView extends LitElement {
       font-size: 14px;
     }
     .card {
-      border: 1px solid #d9e2ec;
-      border-radius: 6px;
-      padding: 14px;
-      background: #f8fafc;
+      border: 1px solid var(--wapty-border, #e2e8f0);
+      border-radius: 8px;
+      padding: 16px;
+      background: var(--wapty-surface, #ffffff);
       display: flex;
       flex-direction: column;
       gap: 10px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
     }
     label.check {
       display: flex;
       align-items: center;
       gap: 8px;
       font-size: 13px;
-      color: #102a43;
+      color: var(--wapty-text, #0f172a);
+      cursor: pointer;
     }
     .row {
       display: flex;
@@ -68,50 +73,76 @@ export class WaptyAIView extends LitElement {
       gap: 10px;
       flex-wrap: wrap;
       font-size: 13px;
-      color: #102a43;
+      color: var(--wapty-text, #0f172a);
+    }
+    .url-code {
+      font-family: var(--wapty-font-mono, monospace);
+      font-size: 12.5px;
+      padding: 3px 8px;
+      border-radius: 4px;
+      background: var(--wapty-surface-alt, #f8fafc);
+      border: 1px solid var(--wapty-border, #e2e8f0);
     }
     input[type='number'] {
       width: 90px;
-      padding: 4px 8px;
-      border: 1px solid #bcccdc;
-      border-radius: 4px;
+      padding: 5px 8px;
+      border: 1px solid var(--wapty-border-strong, #cbd5e1);
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
+      border-radius: 5px;
       font-size: 13px;
     }
     button {
-      font-size: 13px;
+      font-family: inherit;
+      font-size: 12.5px;
       padding: 5px 12px;
-      border: 1px solid #102a43;
-      border-radius: 4px;
-      background: #102a43;
+      border: 1px solid var(--wapty-accent, #1d4ed8);
+      border-radius: 5px;
+      background: var(--wapty-accent, #1d4ed8);
       color: #ffffff;
       cursor: pointer;
       font-weight: 600;
     }
+    button:hover {
+      background: var(--wapty-accent-hover, #1e40af);
+    }
+    button.secondary {
+      background: var(--wapty-surface-alt, #f8fafc);
+      border-color: var(--wapty-border-strong, #cbd5e1);
+      color: var(--wapty-text, #0f172a);
+      font-size: 12px;
+      padding: 3px 9px;
+    }
+    button.secondary:hover {
+      background: var(--wapty-surface-hover, #f1f5f9);
+    }
     pre {
       margin: 0;
-      padding: 10px;
-      background: #102a43;
-      color: #f0f4f8;
-      border-radius: 4px;
+      padding: 12px 14px;
+      background: var(--wapty-code-bg, #0f172a);
+      color: var(--wapty-code-text, #e2e8f0);
+      border-radius: 6px;
+      font-family: var(--wapty-font-mono, monospace);
       font-size: 12px;
+      line-height: 1.5;
       overflow-x: auto;
     }
     .notice {
       font-size: 12px;
-      color: #1b5e20;
+      color: var(--wapty-success, #15803d);
       font-weight: 600;
     }
     .error {
       font-size: 12px;
-      color: #b71c1c;
+      color: var(--wapty-danger, #b91c1c);
       font-weight: 600;
     }
     ul {
       margin: 0;
       padding-left: 18px;
       font-size: 13px;
-      color: #243b53;
-      line-height: 1.6;
+      color: var(--wapty-text-secondary, #334155);
+      line-height: 1.7;
     }
   `;
 
@@ -141,6 +172,18 @@ export class WaptyAIView extends LitElement {
     } catch (err) {
       this.errorMsg =
         err instanceof Error ? err.message : 'Failed to save guardrails';
+    }
+  }
+
+  private async _copy(text: string, key: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      this.copiedKey = key;
+      window.setTimeout(() => {
+        if (this.copiedKey === key) this.copiedKey = '';
+      }, 1500);
+    } catch {
+      this.copiedKey = '';
     }
   }
 
@@ -242,14 +285,30 @@ export class WaptyAIView extends LitElement {
         <h3>MCP Endpoints</h3>
         <div class="row">
           <strong>Streamable HTTP:</strong>
-          <code>${mcpURL}</code>
+          <code class="url-code">${mcpURL}</code>
+          <button
+            type="button"
+            class="secondary"
+            @click=${() => this._copy(mcpURL, 'url')}
+          >
+            ${this.copiedKey === 'url' ? 'Copied' : 'Copy URL'}
+          </button>
         </div>
-        <div class="row"><strong>Stdio MCP Config:</strong></div>
+        <div class="row">
+          <strong>Stdio MCP Config:</strong>
+          <button
+            type="button"
+            class="secondary"
+            @click=${() => this._copy(mcpConfigSnippet, 'cfg')}
+          >
+            ${this.copiedKey === 'cfg' ? 'Copied' : 'Copy JSON'}
+          </button>
+        </div>
         <pre>${mcpConfigSnippet}</pre>
       </div>
 
       <div class="card">
-        <h3>Available MCP Tools & CLI</h3>
+        <h3>Available MCP Tools &amp; CLI</h3>
         <ul>
           <li>
             <code>get_sitemap</code>, <code>search_history</code>,
@@ -257,15 +316,17 @@ export class WaptyAIView extends LitElement {
             <code>list_findings</code> — context-efficient read tools
           </li>
           <li>
-            <code>replay_request</code>, <code>send_to_repeater</code>,
-            <code>annotate_entry</code>, <code>report_finding</code> — guarded
-            active testing & live collaboration
+            <code>replay_request</code>, <code>fuzz_request</code>,
+            <code>send_to_repeater</code>, <code>annotate_entry</code>,
+            <code>report_finding</code> — guarded active testing &amp; live
+            collaboration
           </li>
           <li>
             CLI: <code>wapty history search --json</code>,
             <code>wapty sitemap --json</code>,
-            <code>wapty replay --from 1 --json</code>,
-            <code>wapty findings list --json</code>
+            <code>wapty replay -from 1 --json</code>,
+            <code>wapty findings list --json</code>,
+            <code>wapty export har</code>, <code>wapty export report</code>
           </li>
         </ul>
       </div>

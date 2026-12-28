@@ -40,92 +40,112 @@ export class WTKTabs extends LitElement {
       display: flex;
       flex-direction: column;
       height: 100%;
-      font-family: sans-serif;
-      border: 1px solid #ddd;
-      border-radius: 8px;
+      font-family: var(--wapty-font-sans, sans-serif);
+      border: 1px solid var(--wapty-border, #e2e8f0);
+      border-radius: 6px;
       overflow: hidden;
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
     }
 
     .tab-header {
       display: flex;
       align-items: center;
-      background: #f4f4f4;
-      border-bottom: 1px solid #ddd;
+      background: var(--wapty-surface-alt, #f8fafc);
+      border-bottom: 1px solid var(--wapty-border, #e2e8f0);
       flex: 0 0 auto;
       gap: 4px;
+      padding: 0 6px;
     }
 
     .tab-bar {
       display: flex;
-      align-items: center;
+      align-items: stretch;
       overflow-x: auto;
       flex: 1 1 auto;
       min-width: 0;
+      gap: 2px;
+      scrollbar-width: thin;
     }
 
     .tab-button {
-      padding: 10px 18px;
+      padding: 9px 14px;
       cursor: pointer;
       border: none;
-      background: none;
+      border-bottom: 2px solid transparent;
+      background: transparent;
       outline: none;
-      transition: background 0.2s;
-      font-weight: bold;
-      color: #485665;
+      transition: background 0.15s, color 0.15s, border-color 0.15s;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--wapty-text-muted, #475569);
       display: inline-flex;
       align-items: center;
       gap: 6px;
       white-space: nowrap;
+      border-radius: 4px 4px 0 0;
     }
 
     .tab-button:hover {
-      background: #e0e0e0;
+      background: var(--wapty-surface-hover, #f1f5f9);
+      color: var(--wapty-text, #0f172a);
+    }
+
+    .tab-button:focus-visible {
+      outline: 2px solid var(--wapty-accent, #1d4ed8);
+      outline-offset: -2px;
     }
 
     .tab-button.active {
-      background: white;
-      color: #000b0f;
-      border-bottom: 2px solid #000b0f;
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
+      border-bottom: 2px solid var(--wapty-accent, #1d4ed8);
     }
 
     .tab-badge {
       font-size: 11px;
       font-weight: 700;
       padding: 1px 6px;
-      border-radius: 10px;
-      background: #d32f2f;
+      border-radius: 999px;
+      background: #dc2626;
       color: #ffffff;
+      line-height: 1.3;
     }
 
     .tab-actions {
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      padding: 0 8px;
+      padding: 4px 4px;
       flex: 0 0 auto;
     }
 
     .tab-action-btn {
       font-size: 12px;
-      font-weight: 700;
-      padding: 4px 8px;
-      border: 1px solid #cbd2d9;
-      background: #ffffff;
-      color: #1f2933;
-      border-radius: 4px;
+      font-weight: 600;
+      padding: 4px 9px;
+      border: 1px solid var(--wapty-border-strong, #cbd5e1);
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
+      border-radius: 5px;
       cursor: pointer;
+      transition: background 0.15s;
     }
 
     .tab-action-btn:hover {
-      background: #e4e7eb;
+      background: var(--wapty-surface-hover, #f1f5f9);
     }
 
     .rename-input {
       font-size: 12px;
-      padding: 4px 6px;
-      border: 1px solid #1565c0;
+      padding: 4px 8px;
+      border: 1px solid var(--wapty-accent, #1d4ed8);
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
       border-radius: 4px;
-      width: 140px;
+      width: 150px;
+      outline: none;
     }
 
     .tab-content {
@@ -133,21 +153,12 @@ export class WTKTabs extends LitElement {
       min-height: 0;
       display: flex;
       flex-direction: column;
-      overflow: auto;
-      animation: fadeIn 0.1s ease;
+      overflow: hidden;
+      background: var(--wapty-surface, #ffffff);
     }
 
     .tab-content[hidden] {
       display: none;
-    }
-
-    @keyframes fadeIn {
-      from {
-        opacity: 0;
-      }
-      to {
-        opacity: 1;
-      }
     }
   `;
 

@@ -16,6 +16,7 @@ import type { TabData, WTKTabs } from './wtk-tabs.js';
 import type { WaptyHistoryView } from './wapty-history-view.js';
 import type { InterceptBadgeDetail } from './wapty-intercept-view.js';
 import type { WaptyRepeaterView } from './wapty-repeater-view.js';
+import type { WaptyFuzzerView } from './wapty-fuzzer-view.js';
 import type { WaptySitemapView } from './wapty-sitemap-view.js';
 import type { ScopeChangeDetail, WaptyScopeView } from './wapty-scope-view.js';
 import type { ScopeRule } from './model/scope-api.js';
@@ -34,8 +35,16 @@ interface SendToRepeaterDetail {
   name?: string;
 }
 
+interface SendToFuzzerDetail {
+  scheme?: string;
+  host?: string;
+  port?: number;
+  rawRequest?: string;
+}
+
 const HISTORY_TAB_INDEX = 0;
 const REPEATER_TAB_INDEX = 2;
+const FUZZER_TAB_INDEX = 3;
 const SITEMAP_TAB_INDEX = 5;
 
 @customElement('wapty-app')
@@ -54,6 +63,8 @@ export class WaptyApp extends LitElement {
 
   @state() private scopeRules: ScopeRule[] = [];
 
+  @state() private theme: 'light' | 'dark' = 'light';
+
   static styles = css`
     :host {
       display: flex;
@@ -61,14 +72,17 @@ export class WaptyApp extends LitElement {
       height: 100vh;
       width: 100%;
       box-sizing: border-box;
+      background: var(--wapty-bg, #f1f5f9);
+      color: var(--wapty-text, #0f172a);
     }
     header {
       display: flex;
       align-items: center;
       justify-content: space-between;
       padding: 8px 16px;
-      background: #102a43;
-      color: #ffffff;
+      background: var(--wapty-header-bg, #0f172a);
+      border-bottom: 1px solid var(--wapty-header-border, #1e293b);
+      color: var(--wapty-header-text, #f8fafc);
       gap: 12px;
       flex-wrap: wrap;
     }
@@ -77,44 +91,65 @@ export class WaptyApp extends LitElement {
       align-items: center;
       gap: 10px;
     }
+    .brand-logo {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .brand-icon {
+      width: 22px;
+      height: 22px;
+      color: #60a5fa;
+      flex: 0 0 auto;
+    }
     .brand {
       font-size: 16px;
       font-weight: 700;
-      letter-spacing: 0.03em;
+      letter-spacing: 0.02em;
       margin: 0;
     }
     .project-pill {
       font-size: 11px;
       font-weight: 600;
-      padding: 2px 8px;
-      border-radius: 10px;
-      background: #243b53;
-      color: #d9e2ec;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.16);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      color: #e2e8f0;
     }
     .intercept-pill {
       font-size: 11px;
       font-weight: 700;
-      padding: 2px 8px;
-      border-radius: 10px;
-      background: #c62828;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: #dc2626;
       color: #ffffff;
+      letter-spacing: 0.02em;
     }
     .header-actions {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
       flex-wrap: wrap;
     }
-    .header-actions a {
-      color: #d9e2ec;
+    .header-actions a,
+    .header-actions button {
+      color: #e2e8f0;
+      background: rgba(255, 255, 255, 0.06);
       text-decoration: none;
+      font-family: inherit;
       font-size: 12px;
-      padding: 4px 10px;
-      border: 1px solid #486581;
-      border-radius: 4px;
+      font-weight: 500;
+      padding: 5px 10px;
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      border-radius: 5px;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, color 0.15s;
     }
-    .header-actions a:hover {
-      background: #243b53;
+    .header-actions a:hover,
+    .header-actions button:hover {
+      background: rgba(255, 255, 255, 0.14);
+      border-color: rgba(148, 163, 184, 0.55);
       color: #ffffff;
     }
     main {
@@ -133,8 +168,27 @@ export class WaptyApp extends LitElement {
 
   connectedCallback() {
     super.connectedCallback();
+    try {
+      const saved = window.localStorage.getItem('wapty-theme');
+      if (saved === 'dark' || saved === 'light') {
+        this.theme = saved;
+        document.documentElement.dataset.theme = saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
     if (this.autoConnect) {
       void this._loadSession();
+    }
+  }
+
+  private _toggleTheme() {
+    this.theme = this.theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = this.theme;
+    try {
+      window.localStorage.setItem('wapty-theme', this.theme);
+    } catch {
+      // ignore storage errors
     }
   }
 
@@ -204,6 +258,17 @@ export class WaptyApp extends LitElement {
         Name: d.name,
       });
     }
+  };
+
+  private _onSendToFuzzer = async (e: CustomEvent<SendToFuzzerDetail>) => {
+    const d = e.detail;
+    this.activeTabIndex = FUZZER_TAB_INDEX;
+    await this.updateComplete;
+    const tabsEl = this.shadowRoot?.querySelector('wtk-tabs') as WTKTabs | null;
+    const fzView = tabsEl?.shadowRoot?.querySelector(
+      'wapty-fuzzer-view',
+    ) as WaptyFuzzerView | null;
+    fzView?.loadTemplate(d);
   };
 
   private _onJumpToHistory = async (
@@ -295,10 +360,25 @@ export class WaptyApp extends LitElement {
     return html`
       <header>
         <div class="brand-group">
-          <h1 class="brand">Wapty</h1>
+          <div class="brand-logo">
+            <svg
+              class="brand-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              <path d="M8 12l2.5 2.5L16 9" />
+            </svg>
+            <h1 class="brand">Wapty</h1>
+          </div>
           <span class="project-pill">Project: ${this.projectName}</span>
           ${this.interceptEnabled
-            ? html`<span class="intercept-pill">Intercept ON</span>`
+            ? html`<span class="intercept-pill">● Intercept ON</span>`
             : ''}
         </div>
         <div class="header-actions">
@@ -311,6 +391,13 @@ export class WaptyApp extends LitElement {
           <a href="${CA_CERT_PATH}" download="wapty-ca.crt"
             >Download CA (.crt)</a
           >
+          <button
+            type="button"
+            aria-label="Toggle color theme"
+            @click=${this._toggleTheme}
+          >
+            ${this.theme === 'dark' ? '☀ Light' : '☾ Dark'}
+          </button>
         </div>
       </header>
       <main>
@@ -324,6 +411,7 @@ export class WaptyApp extends LitElement {
           @scope-change=${this._onScopeChange}
           @scope-refresh=${this._onScopeRefresh}
           @send-to-repeater=${this._onSendToRepeater}
+          @send-to-fuzzer=${this._onSendToFuzzer}
           @jump-to-history=${this._onJumpToHistory}
         ></wtk-tabs>
       </main>
