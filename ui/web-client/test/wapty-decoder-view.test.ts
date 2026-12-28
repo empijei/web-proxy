@@ -73,6 +73,21 @@ describe('WaptyDecoderView', () => {
     ) as HTMLTextAreaElement;
     expect(output.value).to.equal('hello wapty');
 
+    const primaryButtons = el.shadowRoot!.querySelectorAll('button.primary');
+    expect(primaryButtons.length).to.equal(1);
+    expect(primaryButtons[0].textContent?.trim()).to.equal('Smart Decode');
+
+    input.value = '&lt;script&gt;alert(1)&lt;/script&gt;';
+    input.dispatchEvent(new Event('input'));
+    await el.updateComplete;
+    (primaryButtons[0] as HTMLButtonElement).click();
+    await Promise.resolve();
+    await el.updateComplete;
+    expect(output.value).to.equal('<script>alert(1)</script>');
+    expect(
+      el.shadowRoot!.querySelector('.detected-pill')?.textContent?.trim(),
+    ).to.equal('Detected: HTML');
+
     await expect(el).shadowDom.to.be.accessible();
   });
 });

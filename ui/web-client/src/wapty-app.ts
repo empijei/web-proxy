@@ -358,6 +358,17 @@ export class WaptyApp extends LitElement {
     this._unsubAuth = undefined;
   }
 
+  protected override updated(changed: Map<PropertyKey, unknown>) {
+    if (changed.has('projectName') || changed.has('projects')) {
+      const sel = this.shadowRoot?.querySelector(
+        '.project-select',
+      ) as HTMLSelectElement | null;
+      if (sel && sel.value !== this.projectName) {
+        sel.value = this.projectName;
+      }
+    }
+  }
+
   private async _submitAuthToken(e: Event) {
     e.preventDefault();
     const token = this.authTokenInput.trim();
@@ -685,7 +696,6 @@ export class WaptyApp extends LitElement {
           <select
             class="project-select"
             aria-label="Active project"
-            .value=${this.projectName}
             @change=${(e: Event) =>
               this._switchProject((e.target as HTMLSelectElement).value)}
           >

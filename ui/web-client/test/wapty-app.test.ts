@@ -17,6 +17,24 @@ describe('WaptyApp', () => {
     expect(link).to.exist;
   });
 
+  it('keeps active project selected when projects and projectName update together', async () => {
+    const app = element as unknown as {
+      projectName: string;
+      projects: string[];
+      updateComplete: Promise<boolean>;
+    };
+    app.projectName = 'acme-demo';
+    app.projects = ['acme-demo', 'default'];
+    await app.updateComplete;
+    const select = element.shadowRoot!.querySelector(
+      '.project-select',
+    ) as HTMLSelectElement;
+    expect(select.value).to.equal('acme-demo');
+    expect(select.selectedOptions[0]?.textContent?.trim()).to.equal(
+      'Project: acme-demo',
+    );
+  });
+
   it('passes the a11y audit', async () => {
     await expect(element).shadowDom.to.be.accessible();
   });

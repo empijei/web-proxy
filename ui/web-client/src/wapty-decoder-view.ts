@@ -197,6 +197,8 @@ export class WaptyDecoderView extends LitElement {
 
   @state() private errorMsg = '';
 
+  @state() private detectedFormat = '';
+
   @state() private copied = false;
 
   static styles = css`
@@ -308,6 +310,14 @@ export class WaptyDecoderView extends LitElement {
       font-size: 11.5px;
       padding: 2px 8px;
     }
+    .detected-pill {
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--wapty-pill-blue-bg, #dbeafe);
+      color: var(--wapty-pill-blue-text, #1e40af);
+    }
     textarea {
       flex: 1;
       min-height: 0;
@@ -337,11 +347,53 @@ export class WaptyDecoderView extends LitElement {
 
   private async _run(fn: (s: string) => string | Promise<string>) {
     this.errorMsg = '';
+    this.detectedFormat = '';
     try {
       this.output = await fn(this.input);
     } catch (err) {
       this.errorMsg = err instanceof Error ? err.message : 'Transform failed';
     }
+  }
+
+  private async _smartDecode() {
+    this.errorMsg = '';
+    this.detectedFormat = '';
+    const trimmed = this.input.trim();
+    if (!trimmed) {
+      this.output = '';
+      return;
+    }
+
+    const match = smartDecodeSelection(trimmed);
+    if (match) {
+      this.output = match.decoded;
+      this.detectedFormat = match.format;
+      return;
+    }
+
+    if (
+      /&(?:#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/.test(trimmed)
+    ) {
+      const dec = decodeHTML(trimmed);
+      if (dec !== trimmed) {
+        this.output = dec;
+        this.detectedFormat = 'HTML';
+        return;
+      }
+    }
+
+    if (trimmed.startsWith('H4sI')) {
+      try {
+        this.output = await gzipDecompressBase64(trimmed);
+        this.detectedFormat = 'Gzip (Base64)';
+        return;
+      } catch {
+        // fall through
+      }
+    }
+
+    this.errorMsg =
+      'Could not auto-detect encoding (try selecting a specific transform).';
   }
 
   private async _copyOutput() {
@@ -382,6 +434,7 @@ export class WaptyDecoderView extends LitElement {
                 this.input = '';
                 this.output = '';
                 this.errorMsg = '';
+                this.detectedFormat = '';
               }}
             >
               Clear
@@ -403,8 +456,14 @@ export class WaptyDecoderView extends LitElement {
           <button
             type="button"
             class="primary"
-            @click=${() => this._run(decodeBase64)}
+            ?disabled=${!this.input.trim()}
+            @click=${this._smartDecode}
           >
+            Smart Decode
+          </button>
+        </div>
+        <div class="action-group">
+          <button type="button" @click=${() => this._run(decodeBase64)}>
             Base64 Decode
           </button>
           <button type="button" @click=${() => this._run(encodeBase64)}>
@@ -440,11 +499,7 @@ export class WaptyDecoderView extends LitElement {
           </button>
         </div>
         <div class="action-group">
-          <button
-            type="button"
-            class="primary"
-            @click=${() => this._run(decodeJWT)}
-          >
+          <button type="button" @click=${() => this._run(decodeJWT)}>
             Decode JWT
           </button>
           <button type="button" @click=${() => this._run(gzipCompressBase64)}>
@@ -473,6 +528,11 @@ export class WaptyDecoderView extends LitElement {
         <div class="box-bar">
           <span>Output</span>
           <div class="box-bar-right">
+            ${this.detectedFormat
+              ? html`<span class="detected-pill"
+                  >Detected: ${this.detectedFormat}</span
+                >`
+              : ''}
             <span>${this.output.length} chars · ${outBytes} B</span>
             <button
               type="button"
