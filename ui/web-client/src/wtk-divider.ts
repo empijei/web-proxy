@@ -1,6 +1,6 @@
-import { LitElement, html, css, PropertyValues } from 'lit';
+import { LitElement, html, css } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
-import { styleMap } from 'lit/directives/style-map.js';
+import { ref } from 'lit/directives/ref.js';
 
 @customElement('wtk-divider')
 export class WTKDivider extends LitElement {
@@ -36,6 +36,10 @@ export class WTKDivider extends LitElement {
       min-height: 0;
     }
 
+    .slot-secondary {
+      flex: 1 1 0%;
+    }
+
     .gutter {
       background-color: var(--gutter-color);
       flex: 0 0 var(--gutter-size);
@@ -66,13 +70,18 @@ export class WTKDivider extends LitElement {
   @state() private isDragging: boolean = false;
 
   protected render() {
-    const primaryStyle = {
-      flex: `0 0 ${this.percentage}%`,
-    };
+    const pct = this.percentage;
 
     return html`
       <div class="container ${this.direction}">
-        <div class="slot-wrapper" style=${styleMap(primaryStyle)}>
+        <div
+          class="slot-wrapper"
+          ${ref(el => {
+            if (el instanceof HTMLElement) {
+              el.style.flex = `0 0 ${pct}%`;
+            }
+          })}
+        >
           <slot name="primary"></slot>
         </div>
 
@@ -81,7 +90,7 @@ export class WTKDivider extends LitElement {
           @mousedown=${this.startDragging}
         ></div>
 
-        <div class="slot-wrapper" style="flex: 1 1 0%;">
+        <div class="slot-wrapper slot-secondary">
           <slot name="secondary"></slot>
         </div>
       </div>

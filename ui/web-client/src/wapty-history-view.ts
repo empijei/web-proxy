@@ -1,5 +1,6 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
+import { ref } from 'lit/directives/ref.js';
 
 import './wtk-divider.js';
 import './wtk-table.js';
@@ -409,6 +410,9 @@ export class WaptyHistoryView extends LitElement {
     .diff-changed {
       background: var(--wapty-hl-yellow, #fef9c3);
       color: #92400e;
+    }
+    .diff-section-title {
+      margin-top: 6px;
     }
   `;
 
@@ -928,7 +932,7 @@ ${this.diffResult.ResponseHeaderDiffs.map(
                 : ''}
               ${(this.diffResult.ResponseBodyDiff || []).length > 0
                 ? html`
-                    <div style="margin-top:6px;">
+                    <div class="diff-section-title">
                       <strong>Response Body Diff</strong>
                     </div>
                     <pre class="diff-pre">
@@ -1038,7 +1042,12 @@ ${this.diffResult.ResponseBodyDiff.map(
         ? html`
             <div
               class="context-menu"
-              style="left:${this.contextMenu.x}px;top:${this.contextMenu.y}px;"
+              ${ref(el => {
+                if (el instanceof HTMLElement && this.contextMenu) {
+                  el.style.left = `${this.contextMenu.x}px`;
+                  el.style.top = `${this.contextMenu.y}px`;
+                }
+              })}
               @click=${(e: Event) => e.stopPropagation()}
             >
               <button

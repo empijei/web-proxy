@@ -404,7 +404,7 @@ func Run(ctx context.Context, cfg Config) error {
 	})
 
 	staticHandler := ui.StaticHandler(cfg.DevUIDir)
-	rootHandler := api.WithAuth(cfg.AuthToken, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	rootHandler := ui.SecurityHeaders(api.WithAuth(cfg.AuthToken, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
 		if strings.HasPrefix(path, ui.APIPath+"/") || path == ui.APIPath || path == ui.MCPPath || path == ui.CACertPath {
 			if cur := hub.current(); cur != nil {
@@ -415,7 +415,7 @@ func Run(ctx context.Context, cfg Config) error {
 			return
 		}
 		staticHandler.ServeHTTP(w, r)
-	}))
+	})))
 
 	proxySrv := &http.Server{
 		Handler:           p.Handler(),

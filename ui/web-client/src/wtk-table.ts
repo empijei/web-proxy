@@ -1,6 +1,7 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { repeat } from 'lit/directives/repeat.js';
+import { ref } from 'lit/directives/ref.js';
 
 export interface RowData {
   ID: number;
@@ -455,7 +456,16 @@ export class WTKTable extends LitElement {
     return html`
       <table>
         <colgroup>
-          ${this.columnWidths.map(w => html`<col style="width: ${w}px;" />`)}
+          ${this.columnWidths.map(
+            w =>
+              html`<col
+                ${ref(el => {
+                  if (el instanceof HTMLElement) {
+                    el.style.width = `${w}px`;
+                  }
+                })}
+              />`,
+          )}
         </colgroup>
         <thead>
           <tr>
@@ -487,7 +497,11 @@ export class WTKTable extends LitElement {
             ? html`<tr class="spacer" aria-hidden="true">
                 <td
                   colspan="${this.headers.length}"
-                  style="height: ${topPad}px;"
+                  ${ref(el => {
+                    if (el instanceof HTMLElement) {
+                      el.style.height = `${topPad}px`;
+                    }
+                  })}
                 ></td>
               </tr>`
             : ''}
@@ -530,7 +544,11 @@ export class WTKTable extends LitElement {
             ? html`<tr class="spacer" aria-hidden="true">
                 <td
                   colspan="${this.headers.length}"
-                  style="height: ${bottomPad}px;"
+                  ${ref(el => {
+                    if (el instanceof HTMLElement) {
+                      el.style.height = `${bottomPad}px`;
+                    }
+                  })}
                 ></td>
               </tr>`
             : ''}

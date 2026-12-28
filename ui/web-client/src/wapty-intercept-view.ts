@@ -183,6 +183,9 @@ export class WaptyInterceptView extends LitElement {
       flex-direction: column;
       gap: 4px;
     }
+    .rules-empty {
+      color: var(--wapty-text-muted, #475569);
+    }
     .rule-row {
       display: flex;
       align-items: center;
@@ -665,7 +668,7 @@ export class WaptyInterceptView extends LitElement {
               </form>
               <div class="rules-list">
                 ${st.Rules.length === 0
-                  ? html`<span style="color:#627d98;"
+                  ? html`<span class="rules-empty"
                       >No conditional rules configured — global Requests /
                       Responses / In-scope flags apply.</span
                     >`
