@@ -18,21 +18,24 @@ import (
 	"github.com/empijei/web-proxy/rewrite"
 	"github.com/empijei/web-proxy/scope"
 	"github.com/empijei/web-proxy/ui"
+	"github.com/empijei/web-proxy/ws"
 )
 
 // Services groups the optional backend services exposed over the UI HTTP mux.
 type Services struct {
-	History   *history.Recorder
-	Scope     *scope.Manager
-	Intercept *intercept.Engine
-	Repeater  *repeater.Service
-	Rewrite   *rewrite.Engine
-	Fuzzer    *fuzzer.Service
-	Collab    *collab.Service
-	Agent     *agent.Service
-	MCP       *mcp.Server
-	Session   func() ui.SessionInfoResponse
-	CACertPEM []byte
+	History       *history.Recorder
+	Scope         *scope.Manager
+	Intercept     *intercept.Engine
+	Repeater      *repeater.Service
+	Rewrite       *rewrite.Engine
+	Fuzzer        *fuzzer.Service
+	Collab        *collab.Service
+	WS            *ws.Recorder
+	Agent         *agent.Service
+	MCP           *mcp.Server
+	Session       func() ui.SessionInfoResponse
+	SwitchSession func(ctx context.Context, projectName string) (ui.SessionInfoResponse, error)
+	CACertPEM     []byte
 }
 
 // Setup registers all configured sRPC API, MCP, export, and CA download endpoints on mux.
@@ -63,6 +66,9 @@ func registerCoreServices(ctx context.Context, mux srpc.Mux, svc Services) {
 	if svc.Collab != nil {
 		svc.Collab.RegisterAPI(mux)
 	}
+	if svc.WS != nil {
+		svc.WS.RegisterAPI(mux)
+	}
 	if svc.Agent != nil {
 		svc.Agent.RegisterAPI(mux)
 	}
@@ -73,6 +79,11 @@ func registerCoreServices(ctx context.Context, mux srpc.Mux, svc Services) {
 	if svc.Session != nil {
 		ui.SessionInfoEP.Register(mux, func(_ context.Context, _ ui.SessionInfoRequest) (ui.SessionInfoResponse, error) {
 			return svc.Session(), nil
+		})
+	}
+	if svc.SwitchSession != nil {
+		ui.SessionSwitchEP.Register(mux, func(ctx context.Context, req ui.SessionSwitchRequest) (ui.SessionInfoResponse, error) {
+			return svc.SwitchSession(ctx, req.ProjectName)
 		})
 	}
 }

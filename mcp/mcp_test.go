@@ -19,6 +19,7 @@ import (
 	"github.com/empijei/web-proxy/mcp"
 	"github.com/empijei/web-proxy/proxy"
 	"github.com/empijei/web-proxy/repeater"
+	"github.com/empijei/web-proxy/rewrite"
 	"github.com/empijei/web-proxy/scope"
 	"github.com/empijei/web-proxy/testing/proxytesting"
 	"github.com/empijei/web-proxy/ui"
@@ -93,10 +94,12 @@ func TestMCPToolsGuardrailsAndStdioBridge(t *testing.T) {
 	allocID := func() ui.RoundTripID { return p.NewRoundTrip().ID }
 
 	rep := a.Do(repeater.NewService(ctx, db, rec, allocID))
+	rw := a.Do(rewrite.NewEngine(ctx, db))
 	ag := agent.NewService(rec, sm, ie, allocID)
 	fz := fuzzer.NewService(sm)
 	mcpSrv := mcp.NewServer(rec, sm, rep, col, ag)
 	mcpSrv.SetFuzzer(fz)
+	mcpSrv.SetRewrite(rw)
 
 	target := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
@@ -243,7 +246,27 @@ func TestMCPToolsGuardrailsAndStdioBridge(t *testing.T) {
 	a.Is(false, fuzzRes.IsError)
 	a.Is(true, strings.Contains(fuzzRes.Content[0].Text, `"total": 2`))
 
-	// 9. Stdio bridge forwards JSON-RPC lines cleanly to /mcp.
+	// 9. diff_entries, add_rewrite_rule, and list_rewrite_rules MCP tools.
+	diffRes := callTool(t, mcpURL, "diff_entries", map[string]any{
+		"id_a": 1,
+		"id_b": 2,
+	})
+	a.Is(false, diffRes.IsError)
+	a.Is(true, strings.Contains(diffRes.Content[0].Text, `"ID1": 1`))
+
+	addRW := callTool(t, mcpURL, "add_rewrite_rule", map[string]any{
+		"phase":       "request",
+		"target":      "header",
+		"replacement": "X-MCP-Rule: 1",
+		"comment":     "added by agent",
+	})
+	a.Is(false, addRW.IsError)
+
+	listRW := callTool(t, mcpURL, "list_rewrite_rules", map[string]any{})
+	a.Is(false, listRW.IsError)
+	a.Is(true, strings.Contains(listRW.Content[0].Text, "X-MCP-Rule: 1"))
+
+	// 10. Stdio bridge forwards JSON-RPC lines cleanly to /mcp.
 	stdioIn := strings.NewReader(`{"jsonrpc":"2.0","id":99,"method":"ping"}` + "\n")
 	var stdioOut bytes.Buffer
 	a.No(mcp.ServeStdioBridge(ctx, apiSrv.URL, stdioIn, &stdioOut))

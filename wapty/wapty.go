@@ -4,6 +4,7 @@ package wapty
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/empijei/web-proxy/agent"
@@ -29,6 +31,7 @@ import (
 	"github.com/empijei/web-proxy/scope"
 	"github.com/empijei/web-proxy/ui"
 	"github.com/empijei/web-proxy/ui/api"
+	"github.com/empijei/web-proxy/ws"
 )
 
 const (
@@ -37,9 +40,10 @@ const (
 	// DefaultUIAddr is the default listen address for the Web UI and API server.
 	DefaultUIAddr = "127.0.0.1:8080"
 
-	magicProxyHost    = "wapty"
-	readHeaderTimeout = 10 * time.Second
-	shutdownTimeout   = 5 * time.Second
+	magicProxyHost     = "wapty"
+	readHeaderTimeout  = 10 * time.Second
+	shutdownTimeout    = 5 * time.Second
+	defaultProjectName = "default"
 )
 
 // Config controls how Wapty runs.
@@ -54,9 +58,9 @@ type Config struct {
 	UIAddr string
 	// DevUIDir, if non-empty, serves UI files from disk instead of embedded assets.
 	DevUIDir string
+	// AuthToken, if non-empty, protects /api/* and /mcp endpoints with a Bearer token.
+	AuthToken string
 }
-
-const defaultProjectName = "default"
 
 func resolveProjectDB(dataDir, project string) (projectName, dbPath string) {
 	p := strings.TrimSpace(project)
@@ -65,6 +69,16 @@ func resolveProjectDB(dataDir, project string) (projectName, dbPath string) {
 	}
 	clean := filepath.Base(p)
 	clean = strings.TrimSuffix(clean, ".wapty.db")
+	clean = strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			return r
+		}
+		return '-'
+	}, clean)
+	clean = strings.Trim(clean, "-")
+	if clean == "" {
+		return defaultProjectName, filepath.Join(dataDir, "history.db")
+	}
 	return clean, filepath.Join(dataDir, clean+".wapty.db")
 }
 
@@ -102,6 +116,212 @@ func (c Config) withDefaults() Config {
 	return c
 }
 
+type activeSession struct {
+	projectName string
+	dbPath      string
+	cancel      context.CancelFunc
+
+	db  *sql.DB
+	rec *history.Recorder
+	sm  *scope.Manager
+	ie  *intercept.Engine
+	rw  *rewrite.Engine
+	rep *repeater.Service
+	col *collab.Service
+	wsr *ws.Recorder
+	fz  *fuzzer.Service
+	ag  *agent.Service
+	mcp *mcp.Server
+
+	apiMux *http.ServeMux
+	reqMW  proxy.RequestInterceptor
+	respMW proxy.ResponseInterceptor
+}
+
+func (s *activeSession) close() {
+	s.cancel()
+	s.ie.Stop()
+	s.col.Stop()
+	s.wsr.Stop()
+	s.rec.Stop()
+	if err := s.db.Close(); err != nil {
+		l.Errorf("Close project db %s: %v", s.dbPath, err)
+	}
+}
+
+type sessionHub struct {
+	cfg       Config
+	certPEM   []byte
+	spkiPin   string
+	proxyAddr string
+	p         *proxy.Proxy
+	switchMu  sync.Mutex
+	cur       atomic.Pointer[activeSession]
+}
+
+func (h *sessionHub) current() *activeSession {
+	return h.cur.Load()
+}
+
+func (h *sessionHub) infoFor(s *activeSession) ui.SessionInfoResponse {
+	return ui.SessionInfoResponse{
+		ProjectName:  s.projectName,
+		DBPath:       s.dbPath,
+		Projects:     discoverProjects(h.cfg.DataDir),
+		ProxyAddr:    h.proxyAddr,
+		CASPKIHash:   h.spkiPin,
+		AuthRequired: strings.TrimSpace(h.cfg.AuthToken) != "",
+	}
+}
+
+func (h *sessionHub) openSession(runCtx context.Context, project string) (*activeSession, ui.RoundTripID, error) {
+	sessCtx, sessCancel := context.WithCancel(runCtx)
+	projectName, dbPath := resolveProjectDB(h.cfg.DataDir, project)
+	db, err := history.OpenDB(sessCtx, dbPath)
+	if err != nil {
+		sessCancel()
+		return nil, 0, fmt.Errorf("open project db %q: %w", projectName, err)
+	}
+
+	cleanup := func() {
+		sessCancel()
+		_ = db.Close()
+	}
+
+	sm, err := scope.NewManager(sessCtx, db)
+	if err != nil {
+		cleanup()
+		return nil, 0, fmt.Errorf("create scope manager: %w", err)
+	}
+	ie := intercept.NewEngine(sm.InScope)
+	rw, err := rewrite.NewEngine(sessCtx, db)
+	if err != nil {
+		ie.Stop()
+		cleanup()
+		return nil, 0, fmt.Errorf("create rewrite engine: %w", err)
+	}
+	rec, err := history.NewRecorder(sessCtx, db)
+	if err != nil {
+		ie.Stop()
+		cleanup()
+		return nil, 0, fmt.Errorf("create history recorder: %w", err)
+	}
+	rec.SetScope(sm.InScope, sm.RecordInScopeOnly)
+
+	lastID, err := rec.LastID(sessCtx)
+	if err != nil {
+		rec.Stop()
+		ie.Stop()
+		cleanup()
+		return nil, 0, fmt.Errorf("get last history ID: %w", err)
+	}
+
+	allocID := func() ui.RoundTripID {
+		return h.p.NewRoundTrip().ID
+	}
+
+	rep, err := repeater.NewService(sessCtx, db, rec, allocID)
+	if err != nil {
+		rec.Stop()
+		ie.Stop()
+		cleanup()
+		return nil, 0, fmt.Errorf("create repeater service: %w", err)
+	}
+	col, err := collab.NewService(sessCtx, db)
+	if err != nil {
+		rec.Stop()
+		ie.Stop()
+		cleanup()
+		return nil, 0, fmt.Errorf("create collab service: %w", err)
+	}
+	wsr, err := ws.NewRecorder(sessCtx, db)
+	if err != nil {
+		col.Stop()
+		rec.Stop()
+		ie.Stop()
+		cleanup()
+		return nil, 0, fmt.Errorf("create ws recorder: %w", err)
+	}
+
+	fz := fuzzer.NewService(sm)
+	ag := agent.NewService(rec, sm, ie, allocID)
+	mcpSrv := mcp.NewServer(rec, sm, rep, col, ag)
+	mcpSrv.SetFuzzer(fz)
+	mcpSrv.SetRewrite(rw)
+
+	sess := &activeSession{
+		projectName: projectName,
+		dbPath:      dbPath,
+		cancel:      sessCancel,
+		db:          db,
+		rec:         rec,
+		sm:          sm,
+		ie:          ie,
+		rw:          rw,
+		rep:         rep,
+		col:         col,
+		wsr:         wsr,
+		fz:          fz,
+		ag:          ag,
+		mcp:         mcpSrv,
+		apiMux:      http.NewServeMux(),
+	}
+
+	// Build middleware chain for this session (history outermost -> rewrite -> intercept -> CA download).
+	ieReq, ieResp := ie.MiddleWare()
+	rwReq, rwResp := rw.MiddleWare()
+	recReq, recResp := rec.MiddleWare()
+	caReq := caDownloadMiddleware(h.certPEM)
+
+	baseReq := func(_ *proxy.RoundTrip, _ *http.Request) *http.Response { return nil }
+	baseResp := func(_ *proxy.RoundTrip, _ *http.Response) {}
+	sess.reqMW = recReq(rwReq(ieReq(caReq(baseReq))))
+	sess.respMW = recResp(rwResp(ieResp(baseResp)))
+
+	api.Setup(sessCtx, sess.apiMux, api.Services{
+		History:   rec,
+		Scope:     sm,
+		Intercept: ie,
+		Repeater:  rep,
+		Rewrite:   rw,
+		Fuzzer:    fz,
+		Collab:    col,
+		WS:        wsr,
+		Agent:     ag,
+		MCP:       mcpSrv,
+		Session: func() ui.SessionInfoResponse {
+			return h.infoFor(sess)
+		},
+		SwitchSession: func(_ context.Context, target string) (ui.SessionInfoResponse, error) {
+			return h.switchProject(runCtx, target)
+		},
+		CACertPEM: h.certPEM,
+	})
+	return sess, lastID, nil
+}
+
+func (h *sessionHub) switchProject(runCtx context.Context, project string) (ui.SessionInfoResponse, error) {
+	h.switchMu.Lock()
+	defer h.switchMu.Unlock()
+
+	targetName, _ := resolveProjectDB(h.cfg.DataDir, project)
+	if cur := h.cur.Load(); cur != nil && cur.projectName == targetName {
+		return h.infoFor(cur), nil
+	}
+
+	next, lastID, err := h.openSession(runCtx, targetName)
+	if err != nil {
+		return ui.SessionInfoResponse{}, err
+	}
+	h.p.ResetLastID(lastID)
+	old := h.cur.Swap(next)
+	if old != nil {
+		old.close()
+	}
+	l.Infof("Switched active project to %q (%s)", next.projectName, next.dbPath)
+	return h.infoFor(next), nil
+}
+
 // Run runs the Wapty MITM proxy and Web UI/API server until ctx is canceled or a server fails.
 func Run(ctx context.Context, cfg Config) error {
 	cfg = cfg.withDefaults()
@@ -114,94 +334,8 @@ func Run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return fmt.Errorf("parse CA: %w", err)
 	}
+	spkiPin, _ := proxy.CertSPKIPinPEM(cert)
 	l.Infof("Certificates available in %s", cfg.DataDir)
-
-	p, err := proxy.New(ca, "wapty:default")
-	if err != nil {
-		return fmt.Errorf("create proxy: %w", err)
-	}
-
-	projectName, dbPath := resolveProjectDB(cfg.DataDir, cfg.ProjectName)
-	db, err := history.OpenDB(ctx, dbPath)
-	if err != nil {
-		return fmt.Errorf("open history db: %w", err)
-	}
-	defer func() {
-		if err := db.Close(); err != nil {
-			l.Errorf("Close history db: %v", err)
-		}
-	}()
-
-	sm, err := scope.NewManager(ctx, db)
-	if err != nil {
-		return fmt.Errorf("create scope manager: %w", err)
-	}
-	ie := intercept.NewEngine(sm.InScope)
-	defer ie.Stop()
-
-	rw, err := rewrite.NewEngine(ctx, db)
-	if err != nil {
-		return fmt.Errorf("create rewrite engine: %w", err)
-	}
-
-	r, err := history.NewRecorder(ctx, db)
-	if err != nil {
-		return fmt.Errorf("create history recorder: %w", err)
-	}
-	defer r.Stop()
-	r.SetScope(sm.InScope, sm.RecordInScopeOnly)
-
-	lastID, err := r.LastID(ctx)
-	if err != nil {
-		return fmt.Errorf("get last history ID: %w", err)
-	}
-	p.SetLastID(lastID)
-	p.Intercept(caDownloadMiddleware(cert), nil)
-	p.Intercept(ie.MiddleWare())
-	p.Intercept(rw.MiddleWare())
-	p.Intercept(r.MiddleWare())
-
-	allocID := func() ui.RoundTripID {
-		return p.NewRoundTrip().ID
-	}
-
-	rep, err := repeater.NewService(ctx, db, r, allocID)
-	if err != nil {
-		return fmt.Errorf("create repeater service: %w", err)
-	}
-
-	col, err := collab.NewService(ctx, db)
-	if err != nil {
-		return fmt.Errorf("create collab service: %w", err)
-	}
-	defer col.Stop()
-
-	fz := fuzzer.NewService(sm)
-	ag := agent.NewService(r, sm, ie, allocID)
-	mcpSrv := mcp.NewServer(r, sm, rep, col, ag)
-	mcpSrv.SetFuzzer(fz)
-
-	uiMux := http.NewServeMux()
-	api.Setup(ctx, uiMux, api.Services{
-		History:   r,
-		Scope:     sm,
-		Intercept: ie,
-		Repeater:  rep,
-		Rewrite:   rw,
-		Fuzzer:    fz,
-		Collab:    col,
-		Agent:     ag,
-		MCP:       mcpSrv,
-		Session: func() ui.SessionInfoResponse {
-			return ui.SessionInfoResponse{
-				ProjectName: projectName,
-				DBPath:      dbPath,
-				Projects:    discoverProjects(cfg.DataDir),
-			}
-		},
-		CACertPEM: cert,
-	})
-	uiMux.Handle("/", ui.StaticHandler(cfg.DevUIDir))
 
 	var lc net.ListenConfig
 	proxyLn, err := lc.Listen(ctx, "tcp", cfg.ProxyAddr)
@@ -214,8 +348,74 @@ func Run(ctx context.Context, cfg Config) error {
 		return fmt.Errorf("listen UI %q: %w", cfg.UIAddr, err)
 	}
 
+	p, err := proxy.New(ca, "wapty:default")
+	if err != nil {
+		_ = proxyLn.Close()
+		_ = uiLn.Close()
+		return fmt.Errorf("create proxy: %w", err)
+	}
+
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+
+	hub := &sessionHub{
+		cfg:       cfg,
+		certPEM:   cert,
+		spkiPin:   spkiPin,
+		proxyAddr: proxyLn.Addr().String(),
+		p:         p,
+	}
+
+	initial, lastID, err := hub.openSession(runCtx, cfg.ProjectName)
+	if err != nil {
+		_ = proxyLn.Close()
+		_ = uiLn.Close()
+		return err
+	}
+	hub.cur.Store(initial)
+	defer func() {
+		if cur := hub.cur.Swap(nil); cur != nil {
+			cur.close()
+		}
+	}()
+
+	p.SetLastID(lastID)
+	p.Intercept(
+		func(_ proxy.RequestInterceptor) proxy.RequestInterceptor {
+			return func(rt *proxy.RoundTrip, req *http.Request) *http.Response {
+				if cur := hub.current(); cur != nil {
+					return cur.reqMW(rt, req)
+				}
+				return nil
+			}
+		},
+		func(_ proxy.ResponseInterceptor) proxy.ResponseInterceptor {
+			return func(rt *proxy.RoundTrip, resp *http.Response) {
+				if cur := hub.current(); cur != nil {
+					cur.respMW(rt, resp)
+				}
+			}
+		},
+	)
+	p.SetWSObserver(func(wsCtx context.Context, streamID, host, path string, c2s, s2c io.Reader) {
+		if cur := hub.current(); cur != nil {
+			cur.wsr.ObserveStream(wsCtx, streamID, host, path, c2s, s2c)
+		}
+	})
+
+	staticHandler := ui.StaticHandler(cfg.DevUIDir)
+	rootHandler := api.WithAuth(cfg.AuthToken, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		if strings.HasPrefix(path, ui.APIPath+"/") || path == ui.APIPath || path == ui.MCPPath || path == ui.CACertPath {
+			if cur := hub.current(); cur != nil {
+				cur.apiMux.ServeHTTP(w, r)
+				return
+			}
+			http.Error(w, "wapty session unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		staticHandler.ServeHTTP(w, r)
+	}))
 
 	proxySrv := &http.Server{
 		Handler:           p.Handler(),
@@ -223,7 +423,7 @@ func Run(ctx context.Context, cfg Config) error {
 		BaseContext:       func(net.Listener) context.Context { return runCtx },
 	}
 	uiSrv := &http.Server{
-		Handler:           uiMux,
+		Handler:           rootHandler,
 		ReadHeaderTimeout: readHeaderTimeout,
 		BaseContext:       func(net.Listener) context.Context { return runCtx },
 	}

@@ -40,3 +40,11 @@ sql:
         package: "rewritedb"
         out: "rewrite/internal/rewritedb"
         emit_empty_slices: true
+  - engine: "sqlite"
+    queries: "ws/internal/wsdb/queries.sql"
+    schema: "ws/internal/wsdb/schema.sql"
+    gen:
+      go:
+        package: "wsdb"
+        out: "ws/internal/wsdb"
+        emit_empty_slices: true

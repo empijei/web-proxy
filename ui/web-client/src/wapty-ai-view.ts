@@ -312,21 +312,23 @@ export class WaptyAIView extends LitElement {
         <ul>
           <li>
             <code>get_sitemap</code>, <code>search_history</code>,
-            <code>get_entry</code>, <code>list_scope</code>,
-            <code>list_findings</code> — context-efficient read tools
+            <code>get_entry</code>, <code>diff_entries</code>,
+            <code>list_scope</code>, <code>list_findings</code>,
+            <code>list_rewrite_rules</code> — context-efficient read tools
           </li>
           <li>
             <code>replay_request</code>, <code>fuzz_request</code>,
-            <code>send_to_repeater</code>, <code>annotate_entry</code>,
-            <code>report_finding</code> — guarded active testing &amp; live
-            collaboration
+            <code>add_rewrite_rule</code>, <code>send_to_repeater</code>,
+            <code>annotate_entry</code>, <code>report_finding</code> — guarded
+            active testing &amp; live collaboration
           </li>
           <li>
             CLI: <code>wapty history search --json</code>,
             <code>wapty sitemap --json</code>,
             <code>wapty replay -from 1 --json</code>,
             <code>wapty findings list --json</code>,
-            <code>wapty export har</code>, <code>wapty export report</code>
+            <code>wapty export har</code>, <code>wapty export report</code>,
+            <code>wapty browser</code>
           </li>
         </ul>
       </div>

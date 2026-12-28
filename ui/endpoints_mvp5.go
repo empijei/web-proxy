@@ -180,8 +180,11 @@ type (
 
 	// SessionInfoResponse reports the active project DB and available project DBs.
 	SessionInfoResponse struct {
-		ProjectName string
-		DBPath      string
-		Projects    []string
+		ProjectName  string
+		DBPath       string
+		Projects     []string
+		ProxyAddr    string
+		CASPKIHash   string
+		AuthRequired bool
 	}
 )

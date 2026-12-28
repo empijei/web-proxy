@@ -77,4 +77,22 @@ func (r *Recorder) RegisterAPI(ctx context.Context, mux srpc.Mux) {
 	ui.HistorySitemapEP.Register(mux, func(ctx context.Context, req ui.HistorySitemapRequest) (ui.HistorySitemapResponse, error) {
 		return r.Sitemap(ctx, req)
 	})
+
+	ui.HistoryDiffEP.Register(mux, func(ctx context.Context, req ui.HistoryDiffRequest) (ui.HistoryDiffResponse, error) {
+		a, err := r.Get(ctx, req.ID1)
+		if err != nil {
+			return ui.HistoryDiffResponse{}, &srpc.WireError{
+				Code: http.StatusNotFound,
+				Msg:  "first history entry not found",
+			}
+		}
+		b, err := r.Get(ctx, req.ID2)
+		if err != nil {
+			return ui.HistoryDiffResponse{}, &srpc.WireError{
+				Code: http.StatusNotFound,
+				Msg:  "second history entry not found",
+			}
+		}
+		return CompareEntries(a, b, req.Variant), nil
+	})
 }

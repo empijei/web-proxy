@@ -21,6 +21,7 @@ import (
 	"github.com/empijei/web-proxy/fuzzer"
 	"github.com/empijei/web-proxy/history"
 	"github.com/empijei/web-proxy/repeater"
+	"github.com/empijei/web-proxy/rewrite"
 	"github.com/empijei/web-proxy/scope"
 	"github.com/empijei/web-proxy/ui"
 )
@@ -29,7 +30,7 @@ const (
 	jsonRPCVersion       = "2.0"
 	protocolVersion      = "2025-03-26"
 	serverName           = "wapty"
-	serverVersion        = "0.4.0"
+	serverVersion        = "0.6.0"
 	defaultMaxBodyBytes  = 4096
 	defaultSearchLimit   = 50
 	rpcErrParse          = -32700
@@ -50,16 +51,18 @@ const (
 	argScheme         = "scheme"
 	argPort           = "port"
 	argRawRequest     = "raw_request"
+	variantEdited     = "edited"
 )
 
 // Server serves Wapty's AI agent tools over the Model Context Protocol (JSON-RPC 2.0).
 type Server struct {
-	rec    *history.Recorder
-	scope  *scope.Manager
-	rep    *repeater.Service
-	collab *collab.Service
-	agent  *agent.Service
-	fuzzer *fuzzer.Service
+	rec     *history.Recorder
+	scope   *scope.Manager
+	rep     *repeater.Service
+	collab  *collab.Service
+	agent   *agent.Service
+	fuzzer  *fuzzer.Service
+	rewrite *rewrite.Engine
 }
 
 // NewServer constructs an MCP server wired directly to Wapty's backend services.
@@ -76,6 +79,11 @@ func NewServer(rec *history.Recorder, sm *scope.Manager, rep *repeater.Service, 
 // SetFuzzer attaches the fuzzer service so the fuzz_request MCP tool is enabled.
 func (s *Server) SetFuzzer(fz *fuzzer.Service) {
 	s.fuzzer = fz
+}
+
+// SetRewrite attaches the Match & Replace engine so rewrite MCP tools are enabled.
+func (s *Server) SetRewrite(rw *rewrite.Engine) {
+	s.rewrite = rw
 }
 
 type rpcRequest struct {
@@ -184,7 +192,7 @@ func (s *Server) toolDefinitions() []toolDefinition {
 				"round_trip_id":  schemaProp(schemaTypeInteger, ""),
 				"headers_only":   schemaProp(schemaTypeBoolean, "Omit request and response bodies"),
 				"max_body_bytes": schemaProp(schemaTypeInteger, "Max bytes per body (default 4096)"),
-				"variant":        schemaEnum([]string{"original", "edited"}, "Which version to return (default original)"),
+				"variant":        schemaEnum([]string{"original", variantEdited}, "Which version to return (default original)"),
 			}, "round_trip_id"),
 		},
 		{
@@ -271,6 +279,32 @@ func (s *Server) toolDefinitions() []toolDefinition {
 				"concurrency":          schemaProp(schemaTypeInteger, ""),
 				"max_requests_per_sec": schemaProp(schemaTypeInteger, ""),
 			}, argHost, argRawRequest),
+		},
+		{
+			Name:        "diff_entries",
+			Description: "Compare two recorded History entries by round_trip_id and return a compact status, header, and unified body diff.",
+			InputSchema: schemaObj(map[string]any{
+				"id_a":    schemaProp(schemaTypeInteger, "First RoundTripID"),
+				"id_b":    schemaProp(schemaTypeInteger, "Second RoundTripID"),
+				"variant": schemaEnum([]string{"original", variantEdited}, "Compare original or edited payloads (default original)"),
+			}, "id_a", "id_b"),
+		},
+		{
+			Name:        "list_rewrite_rules",
+			Description: "List configured Match & Replace rewrite rules applied to proxied traffic.",
+			InputSchema: schemaObj(map[string]any{}),
+		},
+		{
+			Name:        "add_rewrite_rule",
+			Description: "Add a Match & Replace rule for request/response headers or bodies (requires active agent requests enabled).",
+			InputSchema: schemaObj(map[string]any{
+				"phase":         schemaEnum([]string{"request", "response"}, ""),
+				"target":        schemaEnum([]string{"header", "body"}, ""),
+				"is_regex":      schemaProp(schemaTypeBoolean, ""),
+				"match_pattern": schemaProp(schemaTypeString, "Empty on header rules to inject/set a header"),
+				"replacement":   schemaProp(schemaTypeString, "Empty on header rules to strip matched headers"),
+				"comment":       schemaProp(schemaTypeString, ""),
+			}),
 		},
 	}
 }
@@ -403,6 +437,12 @@ func (s *Server) callTool(ctx context.Context, name string, args json.RawMessage
 		return s.toolReportFinding(ctx, args)
 	case "fuzz_request":
 		return s.toolFuzzRequest(ctx, args)
+	case "diff_entries":
+		return s.toolDiffEntries(ctx, args)
+	case "list_rewrite_rules":
+		return s.toolListRewriteRules()
+	case "add_rewrite_rule":
+		return s.toolAddRewriteRule(ctx, args)
 	default:
 		return errResult(fmt.Errorf("unknown tool %q", name))
 	}
@@ -798,6 +838,65 @@ func (s *Server) toolFuzzRequest(ctx context.Context, args json.RawMessage) tool
 	})
 }
 
+func (s *Server) toolDiffEntries(ctx context.Context, args json.RawMessage) toolCallResult {
+	var in struct {
+		IDA     ui.RoundTripID `json:"id_a"`
+		IDB     ui.RoundTripID `json:"id_b"`
+		Variant string         `json:"variant"`
+	}
+	if err := json.Unmarshal(args, &in); err != nil {
+		return errResult(err)
+	}
+	a, err := s.rec.Get(ctx, in.IDA)
+	if err != nil {
+		return errResult(fmt.Errorf("load entry %d: %w", in.IDA, err))
+	}
+	b, err := s.rec.Get(ctx, in.IDB)
+	if err != nil {
+		return errResult(fmt.Errorf("load entry %d: %w", in.IDB, err))
+	}
+	return okJSON(history.CompareEntries(a, b, in.Variant))
+}
+
+func (s *Server) toolListRewriteRules() toolCallResult {
+	if s.rewrite == nil {
+		return errResult(errors.New("rewrite engine is not enabled on this server"))
+	}
+	return okJSON(ui.RewriteListResponse{Rules: s.rewrite.List()})
+}
+
+func (s *Server) toolAddRewriteRule(ctx context.Context, args json.RawMessage) toolCallResult {
+	if s.rewrite == nil {
+		return errResult(errors.New("rewrite engine is not enabled on this server"))
+	}
+	if s.agent != nil && !s.agent.Guardrails().ActiveRequestsEnabled {
+		return errResult(errors.New("agent active mutations are disabled by guardrails"))
+	}
+	var in struct {
+		Phase        string `json:"phase"`
+		Target       string `json:"target"`
+		IsRegex      bool   `json:"is_regex"`
+		MatchPattern string `json:"match_pattern"`
+		Replacement  string `json:"replacement"`
+		Comment      string `json:"comment"`
+	}
+	if err := json.Unmarshal(args, &in); err != nil {
+		return errResult(err)
+	}
+	rule, err := s.rewrite.Add(ctx, ui.RewriteAddRequest{
+		Phase:        in.Phase,
+		Target:       in.Target,
+		IsRegex:      in.IsRegex,
+		MatchPattern: in.MatchPattern,
+		Replacement:  in.Replacement,
+		Comment:      in.Comment,
+	})
+	if err != nil {
+		return errResult(err)
+	}
+	return okJSON(rule)
+}
+
 // Handler returns an http.Handler implementing MCP Streamable HTTP at /mcp.
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -831,6 +930,11 @@ func (s *Server) Handler() http.Handler {
 // ServeStdioBridge forwards newline-delimited JSON-RPC 2.0 messages between
 // stdin/stdout and a running Wapty server's /mcp Streamable HTTP endpoint.
 func ServeStdioBridge(ctx context.Context, uiOrigin string, in io.Reader, out io.Writer) error {
+	return ServeStdioBridgeWithToken(ctx, uiOrigin, "", in, out)
+}
+
+// ServeStdioBridgeWithToken forwards stdio JSON-RPC messages to /mcp with an optional bearer token.
+func ServeStdioBridgeWithToken(ctx context.Context, uiOrigin, bearerToken string, in io.Reader, out io.Writer) error {
 	endpoint := strings.TrimRight(uiOrigin, "/") + ui.MCPPath
 	client := &http.Client{}
 	scanner := bufio.NewScanner(in)
@@ -847,6 +951,9 @@ func ServeStdioBridge(ctx context.Context, uiOrigin string, in io.Reader, out io
 		}
 		httpReq.Header.Set("Content-Type", "application/json")
 		httpReq.Header.Set("Accept", "application/json")
+		if bearerToken != "" {
+			httpReq.Header.Set("Authorization", "Bearer "+bearerToken)
+		}
 
 		httpResp, err := client.Do(httpReq)
 		if err != nil {

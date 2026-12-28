@@ -56,6 +56,14 @@ By default, Wapty starts:
    - **`http://wapty/ca.crt`** (when browsing through the proxy)
 3. Import `ca.crt` into your browser's Authorities/Root CA trust store to inspect HTTPS traffic.
 
+Quick launch with Wapty's built-in isolated Chrome launcher (auto-wires proxy & CA SPKI pin without modifying your OS trust store):
+
+```bash
+./wapty browser
+# Or preview the exact Chrome flags without launching:
+./wapty browser -dry-run
+```
+
 Quick smoke test with `curl`:
 
 ```bash
@@ -84,7 +92,8 @@ Open **`http://127.0.0.1:8080`** to see the request stream live into **HTTP Hist
 | `-proxy-addr` | `127.0.0.1:8989` | Listen address for the MITM HTTP/HTTPS proxy |
 | `-ui-addr` | `127.0.0.1:8080` | Listen address for the Web UI, `srpc` API, `/mcp`, and `/ca.crt` |
 | `-data-dir` | `~/.wapty` | Directory for CA certificate/key and SQLite project DBs |
-| `-project` | `default` | Session database selector (`default` uses `history.db`; any custom name `<name>` uses `<name>.wapty.db`) |
+| `-project` | `default` | Session database selector (`default` uses `history.db`; any custom name `<name>` uses `<name>.wapty.db`) — also switchable live from the Web UI header |
+| `-auth-token` | `$WAPTY_AUTH_TOKEN` | Optional bearer token protecting `/api/*` and `/mcp` endpoints |
 | `-dev-ui-dir` | *(empty)* | Serve Web UI files from disk instead of embedded assets (useful during frontend development) |
 
 To isolate separate engagements, pass `-project acme-audit` — Wapty stores its history, scope, rewrite rules, Repeater tabs, annotations, and findings in `<data-dir>/acme-audit.wapty.db`.
@@ -142,8 +151,11 @@ For clients that expect a stdio MCP command (e.g., Claude Desktop, Claude Code, 
 | `get_sitemap` | Compact summary of observed hosts, paths, methods, status codes, and query parameters |
 | `search_history` | Filter history by scope, host, method, status, tag, or substring with bounded results |
 | `get_entry` | Fetch a `RoundTripID` with context-safe options (`headers_only`, `max_body_bytes`, `original`/`edited`) |
+| `diff_entries` | Compare two `RoundTripID`s and return a compact status, header, and unified body diff |
 | `list_scope` | List configured Target Scope rules and recording settings |
 | `list_findings` | List human- and agent-reported findings (filterable by severity/status) |
+| `list_rewrite_rules` | List configured Match & Replace rules |
+| `add_rewrite_rule` | Add a Match & Replace rule for request/response headers or bodies (guarded) |
 | `replay_request` | Replay a historical or crafted request with overrides; logged under `agent:<name>` |
 | `send_to_repeater` | Create a pre-populated Repeater tab in the Web UI for human review |
 | `annotate_entry` | Attach tags, notes, and highlight colors to a History `RoundTripID` (updates UI live) |

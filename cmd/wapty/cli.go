@@ -21,7 +21,7 @@ const defaultUIOrigin = "http://" + wapty.DefaultUIAddr
 
 func isSubcommand(arg string) bool {
 	switch arg {
-	case "mcp", "history", "sitemap", "replay", "findings", "scope", "export":
+	case "mcp", "history", "sitemap", "replay", "findings", "scope", "export", "browser":
 		return true
 	default:
 		return false
@@ -44,6 +44,8 @@ func runCLI(ctx context.Context, cmd string, args []string) error {
 		return runScope(ctx, args)
 	case "export":
 		return runExport(ctx, args)
+	case "browser":
+		return runBrowser(ctx, args)
 	default:
 		return fmt.Errorf("unknown subcommand %q", cmd)
 	}
@@ -58,10 +60,11 @@ func printJSON(v any) error {
 func runMCP(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	uiOrigin := fs.String("ui", defaultUIOrigin, "origin URL of running Wapty UI/API server")
+	token := fs.String("token", os.Getenv("WAPTY_AUTH_TOKEN"), "optional bearer token for /mcp")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	return mcp.ServeStdioBridge(ctx, *uiOrigin, os.Stdin, os.Stdout)
+	return mcp.ServeStdioBridgeWithToken(ctx, *uiOrigin, *token, os.Stdin, os.Stdout)
 }
 
 func runHistory(ctx context.Context, args []string) error {
@@ -364,6 +367,7 @@ func runExport(ctx context.Context, args []string) error {
 	sub := args[0]
 	fs := flag.NewFlagSet("export "+sub, flag.ContinueOnError)
 	uiOrigin := fs.String("ui", defaultUIOrigin, "Wapty UI/API origin")
+	token := fs.String("token", os.Getenv("WAPTY_AUTH_TOKEN"), "optional bearer token")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -379,6 +383,9 @@ func runExport(ctx context.Context, args []string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(*uiOrigin, "/")+path, nil) //nolint:gosec // Operator-configured Wapty UI origin.
 	if err != nil {
 		return err
+	}
+	if *token != "" {
+		req.Header.Set("Authorization", "Bearer "+*token)
 	}
 	resp, err := http.DefaultClient.Do(req) //nolint:gosec // Operator-configured Wapty UI origin.
 	if err != nil {

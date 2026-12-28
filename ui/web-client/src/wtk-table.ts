@@ -18,6 +18,13 @@ export interface RowSelectDetail {
   row: RowData;
 }
 
+export interface RowContextMenuDetail {
+  id: number;
+  row: RowData;
+  clientX: number;
+  clientY: number;
+}
+
 const DEFAULT_COL_WIDTH = 150;
 const MIN_COL_WIDTH = 50;
 const VIRTUAL_THRESHOLD = 150;
@@ -300,6 +307,18 @@ export class WTKTable extends LitElement {
     }
   }
 
+  private _onRowContextMenu(e: MouseEvent, row: RowData) {
+    e.preventDefault();
+    this._selectRow(row);
+    this.dispatchEvent(
+      new CustomEvent<RowContextMenuDetail>('row-contextmenu', {
+        detail: { id: row.ID, row, clientX: e.clientX, clientY: e.clientY },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+  }
+
   private _selectRow(row: RowData) {
     this.selectedId = row.ID;
     this.dispatchEvent(
@@ -485,6 +504,8 @@ export class WTKTable extends LitElement {
                   .join(' ')}"
                 aria-selected="${row.ID === this.selectedId ? 'true' : 'false'}"
                 @click=${() => this._selectRow(row)}
+                @contextmenu=${(e: MouseEvent) =>
+                  this._onRowContextMenu(e, row)}
               >
                 ${this.headers.map(
                   header => html`

@@ -19,7 +19,7 @@ test.describe('Wapty MVP 1 — Live HTTP History Viewer', () => {
     // Open the embedded Web UI before generating traffic to verify live SSE updates.
     await page.goto(session.uiURL);
     await expect(page.getByRole('heading', { name: 'Wapty' })).toBeVisible();
-    await expect(page.locator('.status-pill')).toContainText('Live: 0 / 0');
+    await expect(page.locator('wapty-history-view .status-pill')).toContainText('Live: 0 / 0');
 
     // Generate proxied GET and POST requests.
     const res1 = await session.sendProxiedRequest({
@@ -62,13 +62,13 @@ test.describe('Wapty MVP 1 — Live HTTP History Viewer', () => {
     await searchInput.fill('e2e-body-needle');
     await searchInput.press('Enter');
 
-    await expect(page.locator('.status-pill')).toContainText('Search: 1 matches');
+    await expect(page.locator('wapty-history-view .status-pill')).toContainText('Search: 1 matches');
     await expect(rows).toHaveCount(1);
     await expect(rows.nth(0)).toContainText('/api/widgets');
 
     // Clear search filters returns to live view.
     await page.getByRole('button', { name: 'Clear' }).click();
-    await expect(page.locator('.status-pill')).toContainText('Live: 2 / 2');
+    await expect(page.locator('wapty-history-view .status-pill')).toContainText('Live: 2 / 2');
     await expect(rows).toHaveCount(2);
 
     // Verify /ca.crt download works cleanly (and isn't hijacked by sw.js).

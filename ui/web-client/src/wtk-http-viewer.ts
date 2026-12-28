@@ -6,6 +6,7 @@ interface ParsedHTTP {
   head: string;
   body: string;
   contentType: string;
+  contentEncoding: string;
   chunked: boolean;
 }
 
@@ -19,13 +20,120 @@ function splitHTTPMessage(raw: string): ParsedHTTP {
   const head = sepIndex === -1 ? raw : raw.slice(0, sepIndex);
   const body = sepIndex === -1 ? '' : raw.slice(sepIndex + sepLen);
   const ctMatch = head.match(/^content-type:\s*([^\r\n]+)/im);
+  const ceMatch = head.match(/^content-encoding:\s*([^\r\n]+)/im);
   const chunked = /^transfer-encoding:[^\r\n]*\bchunked\b/im.test(head);
   return {
     head,
     body,
     contentType: ctMatch ? ctMatch[1].trim() : '',
+    contentEncoding: ceMatch ? ceMatch[1].trim().toLowerCase() : '',
     chunked,
   };
+}
+
+function stringToBinaryBytes(s: string): Uint8Array {
+  const bytes = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i += 1) {
+    bytes[i] = s.charCodeAt(i) & 0xff;
+  }
+  return bytes;
+}
+
+function formatHexDump(bytes: Uint8Array, maxBytes = 4096): string {
+  const len = Math.min(bytes.length, maxBytes);
+  const lines: string[] = [];
+  for (let offset = 0; offset < len; offset += 16) {
+    const addr = offset.toString(16).padStart(8, '0');
+    const hexParts: string[] = [];
+    let ascii = '';
+    for (let i = 0; i < 16; i += 1) {
+      if (offset + i < len) {
+        const b = bytes[offset + i];
+        hexParts.push(b.toString(16).padStart(2, '0'));
+        ascii += b >= 0x20 && b <= 0x7e ? String.fromCharCode(b) : '.';
+      } else {
+        hexParts.push('  ');
+        ascii += ' ';
+      }
+    }
+    lines.push(
+      `${addr}  ${hexParts.slice(0, 8).join(' ')}  ${hexParts.slice(8).join(' ')}  |${ascii}|`,
+    );
+  }
+  if (bytes.length > maxBytes) {
+    lines.push(`... (${bytes.length - maxBytes} more bytes truncated)`);
+  }
+  return lines.join('\n');
+}
+
+function computeSimpleDiff(
+  orig: string,
+  edited: string,
+): Array<{ kind: 'equal' | 'added' | 'removed'; text: string }> {
+  const a = orig.replace(/\r\n/g, '\n').split('\n');
+  const b = edited.replace(/\r\n/g, '\n').split('\n');
+  const m = Math.min(a.length, 300);
+  const n = Math.min(b.length, 300);
+  const dp: number[][] = Array.from({ length: m + 1 }, () =>
+    new Array<number>(n + 1).fill(0),
+  );
+  for (let i = m - 1; i >= 0; i -= 1) {
+    for (let j = n - 1; j >= 0; j -= 1) {
+      dp[i][j] =
+        a[i] === b[j]
+          ? dp[i + 1][j + 1] + 1
+          : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const out: Array<{ kind: 'equal' | 'added' | 'removed'; text: string }> = [];
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (a[i] === b[j]) {
+      out.push({ kind: 'equal', text: a[i] });
+      i += 1;
+      j += 1;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      out.push({ kind: 'removed', text: a[i] });
+      i += 1;
+    } else {
+      out.push({ kind: 'added', text: b[j] });
+      j += 1;
+    }
+  }
+  while (i < m) {
+    out.push({ kind: 'removed', text: a[i] });
+    i += 1;
+  }
+  while (j < n) {
+    out.push({ kind: 'added', text: b[j] });
+    j += 1;
+  }
+  return out;
+}
+
+async function tryDecompressStream(
+  rawBody: string,
+  encoding: string,
+): Promise<string | null> {
+  if (typeof DecompressionStream === 'undefined') return null;
+  let fmt: CompressionFormat | null = null;
+  if (encoding.includes('gzip')) fmt = 'gzip';
+  else if (encoding.includes('deflate')) fmt = 'deflate';
+  if (!fmt) return null;
+  try {
+    const bytes = stringToBinaryBytes(rawBody);
+    const ab = bytes.buffer.slice(
+      bytes.byteOffset,
+      bytes.byteOffset + bytes.byteLength,
+    ) as ArrayBuffer;
+    const stream = new Blob([ab])
+      .stream()
+      .pipeThrough(new DecompressionStream(fmt));
+    return await new Response(stream).text();
+  } catch {
+    return null;
+  }
 }
 
 function dechunkBody(raw: string): string {
@@ -220,9 +328,9 @@ export class WTKHTTPViewer extends LitElement {
 
   @property({ type: String }) emptyText = '';
 
-  @state() private variant: 'original' | 'edited' = 'original';
+  @state() private variant: 'original' | 'edited' | 'diff' = 'original';
 
-  @state() private viewMode: 'raw' | 'pretty' = 'pretty';
+  @state() private viewMode: 'raw' | 'pretty' | 'hex' = 'pretty';
 
   @state() private wrapLines = true;
 
@@ -230,6 +338,12 @@ export class WTKHTTPViewer extends LitElement {
 
   @state() private selectionDecoded: { format: string; decoded: string } | null =
     null;
+
+  @state() private decompressedBody: string | null = null;
+
+  @state() private decompressedEncoding = '';
+
+  private _decompressKey = '';
 
   static styles = css`
     :host {
@@ -375,11 +489,60 @@ export class WTKHTTPViewer extends LitElement {
       white-space: pre-wrap;
       word-break: break-word;
     }
+    .diff-line {
+      display: block;
+      padding: 0 4px;
+      border-radius: 2px;
+    }
+    .diff-added {
+      background: var(--wapty-hl-green, #dcfce7);
+      color: #166534;
+    }
+    .diff-removed {
+      background: var(--wapty-hl-red, #fee2e2);
+      color: #991b1b;
+    }
+    .img-preview {
+      max-width: 100%;
+      max-height: 320px;
+      border: 1px solid var(--wapty-border, #e2e8f0);
+      border-radius: 4px;
+      background: repeating-conic-gradient(#e2e8f0 0% 25%, #ffffff 0% 50%) 50% /
+        14px 14px;
+    }
+    .enc-pill {
+      display: inline-block;
+      margin-left: 6px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 10px;
+      background: var(--wapty-accent-soft, #dbeafe);
+      color: var(--wapty-accent-text, #1e3a8a);
+    }
   `;
 
   willUpdate(changedProperties: Map<string, unknown>) {
     if (changedProperties.has('isEdited') || changedProperties.has('original')) {
       this.variant = this.isEdited && this.edited ? 'edited' : 'original';
+    }
+    const raw = this._activeContent;
+    if (raw !== this._decompressKey) {
+      this._decompressKey = raw;
+      this.decompressedBody = null;
+      this.decompressedEncoding = '';
+      const parsed = splitHTTPMessage(raw);
+      if (parsed.body && parsed.contentEncoding) {
+        const bodyForDecomp = parsed.chunked
+          ? dechunkBody(parsed.body)
+          : parsed.body;
+        const enc = parsed.contentEncoding;
+        void tryDecompressStream(bodyForDecomp, enc).then(res => {
+          if (this._decompressKey === raw && res !== null) {
+            this.decompressedBody = res;
+            this.decompressedEncoding = enc;
+          }
+        });
+      }
     }
   }
 
@@ -413,12 +576,24 @@ export class WTKHTTPViewer extends LitElement {
   render() {
     const raw = this._activeContent;
     const parsed = splitHTTPMessage(raw);
+    const effectiveBody = this.decompressedBody ?? parsed.body;
+    const effectiveChunked = this.decompressedBody ? false : parsed.chunked;
     const formattedBody = formatBody(
-      parsed.body,
+      effectiveBody,
       parsed.contentType,
-      parsed.chunked,
+      effectiveChunked,
     );
     const wrapClass = this.wrapLines ? 'wrap' : 'nowrap';
+    const isImage = parsed.contentType.toLowerCase().startsWith('image/');
+    let imgDataURL = '';
+    if (isImage && effectiveBody && !parsed.contentEncoding) {
+      try {
+        const mime = parsed.contentType.split(';')[0].trim();
+        imgDataURL = `data:${mime};base64,${btoa(effectiveBody)}`;
+      } catch {
+        imgDataURL = '';
+      }
+    }
 
     return html`
       <div class="toolbar">
@@ -445,6 +620,15 @@ export class WTKHTTPViewer extends LitElement {
                 >
                   Edited
                 </button>
+                <button
+                  type="button"
+                  class="${this.variant === 'diff' ? 'active' : ''}"
+                  @click=${() => {
+                    this.variant = 'diff';
+                  }}
+                >
+                  Diff
+                </button>
               `
             : ''}
         </div>
@@ -466,6 +650,15 @@ export class WTKHTTPViewer extends LitElement {
             }}
           >
             Raw
+          </button>
+          <button
+            type="button"
+            class="${this.viewMode === 'hex' ? 'active' : ''}"
+            @click=${() => {
+              this.viewMode = 'hex';
+            }}
+          >
+            Hex
           </button>
           <button
             type="button"
@@ -505,30 +698,70 @@ export class WTKHTTPViewer extends LitElement {
                 ${this.emptyText ||
                 `Select a request from history to inspect its ${this.mode}.`}
               </div>`
-            : this.viewMode === 'raw'
-              ? html`<pre class="${wrapClass}">${raw}</pre>`
-              : html`
-                  <div class="section-label">Headers</div>
+            : this.variant === 'diff' && this.isEdited && this.edited
+              ? html`
+                  <div class="section-label">Original vs Edited Diff</div>
                   <pre class="${wrapClass}">
-${renderHighlightedHeaders(parsed.head)}</pre
+${computeSimpleDiff(this.original, this.edited).map(
+                      d =>
+                        html`<span class="diff-line diff-${d.kind}"
+                          >${d.kind === 'added'
+                            ? '+ '
+                            : d.kind === 'removed'
+                              ? '- '
+                              : '  '}${d.text}</span
+                        >`,
+                    )}</pre
                   >
-                  ${parsed.body
-                    ? html`
-                        <div class="body-section">
-                          <div class="section-label">
-                            Body${parsed.contentType
-                              ? ` · ${parsed.contentType}`
-                              : ''} · ${formatBytes(formattedBody.byteLength)}
-                          </div>
-                          <pre class="${wrapClass}">
+                `
+              : this.viewMode === 'raw'
+                ? html`<pre class="${wrapClass}">${raw}</pre>`
+                : this.viewMode === 'hex'
+                  ? html`
+                      <div class="section-label">
+                        Hex Dump (${raw.length} B)
+                      </div>
+                      <pre class="nowrap">
+${formatHexDump(stringToBinaryBytes(raw))}</pre
+                      >
+                    `
+                  : html`
+                      <div class="section-label">Headers</div>
+                      <pre class="${wrapClass}">
+${renderHighlightedHeaders(parsed.head)}</pre
+                      >
+                      ${parsed.body
+                        ? html`
+                            <div class="body-section">
+                              <div class="section-label">
+                                Body${parsed.contentType
+                                  ? ` · ${parsed.contentType}`
+                                  : ''}
+                                · ${formatBytes(formattedBody.byteLength)}
+                                ${this.decompressedEncoding
+                                  ? html`<span class="enc-pill"
+                                      >Decompressed
+                                      (${this.decompressedEncoding})</span
+                                    >`
+                                  : ''}
+                              </div>
+                              ${imgDataURL
+                                ? html`<img
+                                    class="img-preview"
+                                    src="${imgDataURL}"
+                                    alt="HTTP response preview"
+                                  />`
+                                : html`<pre class="${wrapClass}">
 ${formattedBody.isJSON
-                              ? renderHighlightedJSON(formattedBody.text)
-                              : formattedBody.text}</pre
-                          >
-                        </div>
-                      `
-                    : ''}
-                `}
+                                      ? renderHighlightedJSON(
+                                          formattedBody.text,
+                                        )
+                                      : formattedBody.text}</pre
+                                  >`}
+                            </div>
+                          `
+                        : ''}
+                    `}
       </div>
       ${this.selectionDecoded
         ? html`

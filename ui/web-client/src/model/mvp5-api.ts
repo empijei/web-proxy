@@ -89,6 +89,9 @@ export interface SessionInfoResponse {
   ProjectName: string;
   DBPath: string;
   Projects: string[];
+  ProxyAddr?: string;
+  CASPKIHash?: string;
+  AuthRequired?: boolean;
 }
 
 export const listRewriteRules = RemoteJSONEndpoint<

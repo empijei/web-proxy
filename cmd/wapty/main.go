@@ -44,6 +44,7 @@ func runMain() error {
 	flag.StringVar(&cfg.DataDir, "data-dir", defaultDataDir, "directory for CA certificates and SQLite project databases")
 	flag.StringVar(&cfg.ProjectName, "project", "default", "project session name ('default' uses history.db, others use <name>.wapty.db)")
 	flag.StringVar(&cfg.DevUIDir, "dev-ui-dir", "", "serve UI assets from a local directory instead of embedded build")
+	flag.StringVar(&cfg.AuthToken, "auth-token", os.Getenv("WAPTY_AUTH_TOKEN"), "optional bearer token protecting /api/* and /mcp endpoints (or set WAPTY_AUTH_TOKEN)")
 	flag.Parse()
 
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {

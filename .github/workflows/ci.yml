@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  go-and-ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Web UI dependencies & build
+        run: |
+          npm --prefix ui/web-client ci --legacy-peer-deps
+          make ui
+
+      - name: Run Go unit & integration tests (-race) and go vet
+        run: make test-go
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v7
+        with:
+          version: latest
+
+      - name: Run Lit component & accessibility tests
+        run: make test-ui
+
+      - name: Install Playwright E2E dependencies & run browser E2E suite
+        run: |
+          npm --prefix e2e ci
+          npx --prefix e2e playwright install chrome
+          make test-e2e

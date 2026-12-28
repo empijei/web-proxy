@@ -4,8 +4,14 @@ import { customElement, property, state } from 'lit/decorators.js';
 import './wtk-divider.js';
 import './wtk-table.js';
 import './wtk-http-viewer.js';
+import { buildCurlCommand } from './wtk-http-viewer.js';
 
-import type { Header, RowData, RowSelectDetail } from './wtk-table.js';
+import type {
+  Header,
+  RowContextMenuDetail,
+  RowData,
+  RowSelectDetail,
+} from './wtk-table.js';
 import { SSEController } from './model/api-client-sse.js';
 import {
   HISTORY_TRAFFIC_PATH,
@@ -16,7 +22,7 @@ import {
   fetchHistoryEntry,
   searchHistory,
 } from './model/history-api.js';
-import { ScopeRule, isInScope } from './model/scope-api.js';
+import { ScopeRule, addScopeRule, isInScope } from './model/scope-api.js';
 import {
   ANNOTATIONS_EVENTS_PATH,
   Annotation,
@@ -24,6 +30,7 @@ import {
   deleteAnnotation,
   upsertAnnotation,
 } from './model/collab-api.js';
+import { HistoryDiffResponse, diffHistoryEntries } from './model/mvp6-api.js';
 
 const TABLE_HEADERS: Header[] = [
   { Key: 'ID', Label: '#', Width: 64 },
@@ -46,6 +53,22 @@ const STATUS_GROUPS = [
   { value: '4xx', label: '4xx', min: 400, max: 499 },
   { value: '5xx', label: '5xx', min: 500, max: 599 },
 ];
+
+const STATIC_EXT_RE =
+  /\.(?:js|mjs|css|map|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot)(?:$|\?)/i;
+
+function isStaticAsset(m: HistoryMetadataResponse): boolean {
+  const ct = (m.ContentType || '').toLowerCase();
+  if (
+    ct.startsWith('image/') ||
+    ct.startsWith('font/') ||
+    ct.startsWith('text/css') ||
+    ct.includes('javascript')
+  ) {
+    return true;
+  }
+  return STATIC_EXT_RE.test(m.PathAndQuery || '');
+}
 
 function formatTime(iso: string): string {
   if (!iso) return '';
@@ -108,6 +131,12 @@ export class WaptyHistoryView extends LitElement {
 
   @state() private inScopeOnly = false;
 
+  @state() private hideStatic = false;
+
+  @state() private agentOnly = false;
+
+  @state() private annotatedOnly = false;
+
   @state() private selectedId: number | null = null;
 
   @state() private selectedEntry: HistoryEntryResponse | null = null;
@@ -115,6 +144,19 @@ export class WaptyHistoryView extends LitElement {
   @state() private entryLoading = false;
 
   @state() private entryError = '';
+
+  @state() private contextMenu: {
+    id: number;
+    meta: HistoryMetadataResponse;
+    x: number;
+    y: number;
+  } | null = null;
+
+  @state() private compareBaseId: number | null = null;
+
+  @state() private diffResult: HistoryDiffResponse | null = null;
+
+  @state() private diffError = '';
 
   @state() private annotationsVersion = 0;
 
@@ -294,10 +336,94 @@ export class WaptyHistoryView extends LitElement {
       background: var(--wapty-surface, #ffffff);
       min-height: 0;
     }
+    .context-menu {
+      position: fixed;
+      z-index: 1000;
+      min-width: 190px;
+      background: var(--wapty-surface, #ffffff);
+      border: 1px solid var(--wapty-border-strong, #cbd5e1);
+      border-radius: 6px;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
+      padding: 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .context-menu button {
+      text-align: left;
+      font-family: inherit;
+      font-size: 12.5px;
+      padding: 6px 10px;
+      border: none;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--wapty-text, #0f172a);
+      cursor: pointer;
+    }
+    .context-menu button:hover {
+      background: var(--wapty-row-hover, #eff6ff);
+    }
+    .context-sep {
+      height: 1px;
+      background: var(--wapty-border, #e2e8f0);
+      margin: 3px 4px;
+    }
+    .diff-panel {
+      max-height: 280px;
+      overflow: auto;
+      background: var(--wapty-surface-alt, #f8fafc);
+      border-bottom: 2px solid var(--wapty-accent, #1d4ed8);
+      padding: 10px 14px;
+      font-size: 12px;
+    }
+    .diff-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 8px;
+      font-weight: 600;
+    }
+    .diff-pre {
+      margin: 4px 0 0 0;
+      padding: 8px 10px;
+      border-radius: 5px;
+      background: var(--wapty-surface, #ffffff);
+      border: 1px solid var(--wapty-border, #e2e8f0);
+      font-family: var(--wapty-font-mono, monospace);
+      font-size: 12px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .diff-line {
+      display: block;
+    }
+    .diff-added {
+      background: var(--wapty-hl-green, #dcfce7);
+      color: #166534;
+    }
+    .diff-removed {
+      background: var(--wapty-hl-red, #fee2e2);
+      color: #991b1b;
+    }
+    .diff-changed {
+      background: var(--wapty-hl-yellow, #fef9c3);
+      color: #92400e;
+    }
   `;
+
+  private _closeContextMenu = () => {
+    this.contextMenu = null;
+  };
+
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    window.removeEventListener('click', this._closeContextMenu);
+  }
 
   connectedCallback() {
     super.connectedCallback();
+    window.addEventListener('click', this._closeContextMenu);
     if (!this.sse) {
       this.sse = new SSEController<
         HistoryMetadataResponse,
@@ -355,17 +481,17 @@ export class WaptyHistoryView extends LitElement {
   }
 
   private get _displayedRows(): RowData[] {
-    if (this.searchResults !== null) {
-      return this.searchResults.map(m =>
-        toTableRow(m, this.annotations.get(m.ID)),
-      );
-    }
+    const base = this.searchResults !== null ? this.searchResults : this.liveEntries;
     const host = this.hostFilter.trim().toLowerCase();
     const method = this.methodFilter.trim().toUpperCase();
     const { min, max } = this._statusBounds;
 
-    return this.liveEntries
+    return base
       .filter(m => {
+        if (this.hideStatic && isStaticAsset(m)) return false;
+        if (this.agentOnly && !m.ProxyName.startsWith('agent:')) return false;
+        if (this.annotatedOnly && !this.annotations.has(m.ID)) return false;
+        if (this.searchResults !== null) return true;
         if (
           this.inScopeOnly &&
           !isInScope(this.scopeRules, m.Scheme, m.Host, m.PathAndQuery)
@@ -429,6 +555,9 @@ export class WaptyHistoryView extends LitElement {
     this.statusFilter = '';
     this.queryFilter = '';
     this.inScopeOnly = false;
+    this.hideStatic = false;
+    this.agentOnly = false;
+    this.annotatedOnly = false;
     this.searchResults = null;
     this.searchHasMore = false;
     this.searchError = '';
@@ -474,6 +603,79 @@ export class WaptyHistoryView extends LitElement {
 
   private async _onRowSelect(e: CustomEvent<RowSelectDetail>) {
     await this.selectEntryById(e.detail.id);
+  }
+
+  private _onRowContextMenu(e: CustomEvent<RowContextMenuDetail>) {
+    const meta = e.detail.row._meta as HistoryMetadataResponse | undefined;
+    if (!meta) return;
+    this.contextMenu = {
+      id: e.detail.id,
+      meta,
+      x: Math.min(e.detail.clientX, window.innerWidth - 210),
+      y: Math.min(e.detail.clientY, window.innerHeight - 280),
+    };
+  }
+
+  private async _compareWith(targetId: number) {
+    if (this.compareBaseId === null || this.compareBaseId === targetId) {
+      this.compareBaseId = targetId;
+      this.diffResult = null;
+      this.diffError = '';
+      return;
+    }
+    this.diffError = '';
+    try {
+      this.diffResult = await diffHistoryEntries({
+        ID1: this.compareBaseId,
+        ID2: targetId,
+      });
+    } catch (err) {
+      this.diffError =
+        err instanceof Error ? err.message : 'Failed to diff entries';
+    }
+  }
+
+  private async _quickScope(host: string, exclude: boolean) {
+    await addScopeRule({
+      Exclude: exclude,
+      Scheme: '',
+      HostPattern: host,
+      PathPrefix: '',
+    });
+    this.dispatchEvent(
+      new CustomEvent('scope-refresh', { bubbles: true, composed: true }),
+    );
+  }
+
+  private async _quickHighlight(id: number, color: string) {
+    const existing = this.annotations.get(id);
+    if (!color && !existing?.Note && !(existing?.Tags?.length)) {
+      await deleteAnnotation({ RoundTripID: id });
+      return;
+    }
+    await upsertAnnotation({
+      RoundTripID: id,
+      Tags: existing?.Tags ?? [],
+      Note: existing?.Note ?? '',
+      Color: color,
+      Author: 'human',
+    });
+  }
+
+  private async _copyEntryCurl(id: number) {
+    try {
+      const entry =
+        this.entryCache.get(id) ?? (await fetchHistoryEntry({ ID: id }));
+      const raw =
+        entry.Metadata.RequestEdited && entry.EditedRequest
+          ? entry.EditedRequest
+          : entry.OriginalRequest;
+      await navigator.clipboard.writeText(
+        buildCurlCommand(raw, entry.Metadata.Scheme),
+      );
+    } catch {
+      // ignore clipboard errors
+    }
   }
 
   private async _saveAnnotation(e: Event) {
@@ -606,6 +808,36 @@ export class WaptyHistoryView extends LitElement {
           />
           In-scope only
         </label>
+        <label class="check">
+          <input
+            type="checkbox"
+            .checked=${this.hideStatic}
+            @change=${(e: Event) => {
+              this.hideStatic = (e.target as HTMLInputElement).checked;
+            }}
+          />
+          Hide static
+        </label>
+        <label class="check">
+          <input
+            type="checkbox"
+            .checked=${this.agentOnly}
+            @change=${(e: Event) => {
+              this.agentOnly = (e.target as HTMLInputElement).checked;
+            }}
+          />
+          Agent only
+        </label>
+        <label class="check">
+          <input
+            type="checkbox"
+            .checked=${this.annotatedOnly}
+            @change=${(e: Event) => {
+              this.annotatedOnly = (e.target as HTMLInputElement).checked;
+            }}
+          />
+          Annotated
+        </label>
         <button type="submit" class="primary" ?disabled=${this.searching}>
           ${this.searching ? 'Searching...' : 'Search'}
         </button>
@@ -624,6 +856,19 @@ export class WaptyHistoryView extends LitElement {
         >
           Send to Fuzzer
         </button>
+        <button
+          type="button"
+          ?disabled=${this.selectedId === null}
+          @click=${() => {
+            if (this.selectedId !== null) void this._compareWith(this.selectedId);
+          }}
+        >
+          ${this.compareBaseId !== null && this.selectedId !== this.compareBaseId
+            ? `Compare #${this.compareBaseId} vs #${this.selectedId ?? '?'}`
+            : this.compareBaseId !== null
+              ? `Compare Base: #${this.compareBaseId}`
+              : 'Compare'}
+        </button>
 
         <div class="status-pill">
           <span class="dot ${sseStatus}"></span>
@@ -640,6 +885,68 @@ export class WaptyHistoryView extends LitElement {
         : ''}
       ${this.entryError
         ? html`<div class="error-banner">${this.entryError}</div>`
+        : ''}
+      ${this.diffError
+        ? html`<div class="error-banner">${this.diffError}</div>`
+        : ''}
+      ${this.diffResult
+        ? html`
+            <div class="diff-panel">
+              <div class="diff-header">
+                <span>
+                  Compare #${this.diffResult.ID1} (${this.diffResult.MethodA}
+                  ${this.diffResult.StatusA} · ${this.diffResult.BodyBytesA} B)
+                  vs #${this.diffResult.ID2} (${this.diffResult.MethodB}
+                  ${this.diffResult.StatusB} · ${this.diffResult.BodyBytesB} B)
+                </span>
+                <button
+                  type="button"
+                  @click=${() => {
+                    this.diffResult = null;
+                    this.compareBaseId = null;
+                  }}
+                >
+                  Close Diff
+                </button>
+              </div>
+              ${(this.diffResult.ResponseHeaderDiffs || []).length > 0
+                ? html`
+                    <div><strong>Response Header Diffs</strong></div>
+                    <pre class="diff-pre">
+${this.diffResult.ResponseHeaderDiffs.map(
+                        h =>
+                          html`<span class="diff-line diff-${h.Kind}"
+                            >${h.Kind === 'added'
+                              ? `+ ${h.Name}: ${h.ValueB}`
+                              : h.Kind === 'removed'
+                                ? `- ${h.Name}: ${h.ValueA}`
+                                : `~ ${h.Name}: ${h.ValueA} -> ${h.ValueB}`}</span
+                          >`,
+                      )}</pre
+                    >
+                  `
+                : ''}
+              ${(this.diffResult.ResponseBodyDiff || []).length > 0
+                ? html`
+                    <div style="margin-top:6px;">
+                      <strong>Response Body Diff</strong>
+                    </div>
+                    <pre class="diff-pre">
+${this.diffResult.ResponseBodyDiff.map(
+                        d =>
+                          html`<span class="diff-line diff-${d.Kind}"
+                            >${d.Kind === 'added'
+                              ? '+ '
+                              : d.Kind === 'removed'
+                                ? '- '
+                                : '  '}${d.Text}</span
+                          >`,
+                      )}</pre
+                    >
+                  `
+                : html`<div>Response bodies are identical.</div>`}
+            </div>
+          `
         : ''}
       ${this.selectedId !== null
         ? html`
@@ -693,6 +1000,7 @@ export class WaptyHistoryView extends LitElement {
                 ? 'No matching requests found.'
                 : 'No traffic captured yet. Configure your browser proxy to 127.0.0.1:8989 (and trust /ca.crt), or send a request from Repeater.'}
               @row-select=${this._onRowSelect}
+              @row-contextmenu=${this._onRowContextMenu}
             ></wtk-table>
           </div>
           <div slot="secondary" class="pane">
@@ -726,6 +1034,124 @@ export class WaptyHistoryView extends LitElement {
           </div>
         </wtk-divider>
       </div>
+      ${this.contextMenu
+        ? html`
+            <div
+              class="context-menu"
+              style="left:${this.contextMenu.x}px;top:${this.contextMenu.y}px;"
+              @click=${(e: Event) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                @click=${() => {
+                  this.selectedId = this.contextMenu!.id;
+                  this._sendToRepeater();
+                  this.contextMenu = null;
+                }}
+              >
+                Send #${this.contextMenu.id} to Repeater
+              </button>
+              <button
+                type="button"
+                @click=${async () => {
+                  const id = this.contextMenu!.id;
+                  this.contextMenu = null;
+                  await this.selectEntryById(id);
+                  this._sendToFuzzer();
+                }}
+              >
+                Send #${this.contextMenu.id} to Fuzzer
+              </button>
+              <button
+                type="button"
+                @click=${() => {
+                  const id = this.contextMenu!.id;
+                  this.contextMenu = null;
+                  void this._compareWith(id);
+                }}
+              >
+                ${this.compareBaseId !== null &&
+                this.compareBaseId !== this.contextMenu.id
+                  ? `Compare with #${this.compareBaseId}`
+                  : 'Select as Compare Base'}
+              </button>
+              <div class="context-sep"></div>
+              <button
+                type="button"
+                @click=${() => {
+                  const h = this.contextMenu!.meta.Host;
+                  this.contextMenu = null;
+                  void this._quickScope(h, false);
+                }}
+              >
+                + Include Host in Scope
+              </button>
+              <button
+                type="button"
+                @click=${() => {
+                  const h = this.contextMenu!.meta.Host;
+                  this.contextMenu = null;
+                  void this._quickScope(h, true);
+                }}
+              >
+                − Exclude Host from Scope
+              </button>
+              <div class="context-sep"></div>
+              <button
+                type="button"
+                @click=${() => {
+                  const m = this.contextMenu!.meta;
+                  const u = `${m.Scheme}://${m.Host}${m.PathAndQuery}`;
+                  this.contextMenu = null;
+                  void navigator.clipboard.writeText(u);
+                }}
+              >
+                Copy URL
+              </button>
+              <button
+                type="button"
+                @click=${() => {
+                  const id = this.contextMenu!.id;
+                  this.contextMenu = null;
+                  void this._copyEntryCurl(id);
+                }}
+              >
+                Copy as curl
+              </button>
+              <div class="context-sep"></div>
+              <button
+                type="button"
+                @click=${() => {
+                  const id = this.contextMenu!.id;
+                  this.contextMenu = null;
+                  void this._quickHighlight(id, 'yellow');
+                }}
+              >
+                Highlight Yellow
+              </button>
+              <button
+                type="button"
+                @click=${() => {
+                  const id = this.contextMenu!.id;
+                  this.contextMenu = null;
+                  void this._quickHighlight(id, 'red');
+                }}
+              >
+                Highlight Red
+              </button>
+              <button
+                type="button"
+                @click=${() => {
+                  const id = this.contextMenu!.id;
+                  this.contextMenu = null;
+                  void this._quickHighlight(id, '');
+                }}
+              >
+                Clear Highlight
+              </button>
+            </div>
+          `
+        : ''}
     `;
   }
 }

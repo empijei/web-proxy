@@ -5,10 +5,13 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"os"
@@ -108,4 +111,19 @@ func GenerateCA() (caCert, caKey []byte, _ error) {
 	}
 
 	return caCert, caKey, nil
+}
+
+// CertSPKIPinPEM computes the Base64-encoded SHA-256 SubjectPublicKeyInfo pin
+// accepted by Chrome's --ignore-certificate-errors-spki-list flag.
+func CertSPKIPinPEM(caCertPEM []byte) (string, error) {
+	block, _ := pem.Decode(caCertPEM)
+	if block == nil {
+		return "", errors.New("decode CA PEM: no PEM block found")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return "", fmt.Errorf("parse CA x509 certificate: %w", err)
+	}
+	sum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
+	return base64.StdEncoding.EncodeToString(sum[:]), nil
 }

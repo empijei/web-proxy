@@ -16,10 +16,11 @@ type Proxy struct {
 	name string
 	gp   *goproxy.ProxyHttpServer
 
-	ids      atomic.Uint64
-	started  atomic.Bool
-	reqMitm  RequestInterceptor
-	respMitm ResponseInterceptor
+	ids        atomic.Uint64
+	started    atomic.Bool
+	reqMitm    RequestInterceptor
+	respMitm   ResponseInterceptor
+	wsObserver WSObserver
 }
 
 // New returns a new proxy using ca as Certificate Authority.
@@ -55,6 +56,16 @@ func (p *Proxy) SetLastID(id ui.RoundTripID) {
 	p.ids.Store(uint64(id))
 }
 
+// ResetLastID updates the monotonic roundtrip ID counter at runtime (e.g. when switching project DBs).
+func (p *Proxy) ResetLastID(id ui.RoundTripID) {
+	p.ids.Store(uint64(id))
+}
+
+// SetWSObserver attaches an observer invoked for proxied WebSocket streams.
+func (p *Proxy) SetWSObserver(obs WSObserver) {
+	p.wsObserver = obs
+}
+
 // Intercept allows to setup additional request or response interception logic.
 //
 // Intercept MUST be called before starting the proxy.
@@ -70,10 +81,16 @@ func (p *Proxy) Intercept(req RequestInterceptorMiddleWare, resp ResponseInterce
 	}
 }
 
-// Handler returns the handler running the CONNECT proxy.
+// Handler returns the handler running the CONNECT and WebSocket proxy.
 func (p *Proxy) Handler() http.Handler {
 	p.started.Store(true)
-	return p.gp
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isWebSocketUpgrade(r) {
+			p.handleWebSocketProxy(w, r)
+			return
+		}
+		p.gp.ServeHTTP(w, r)
+	})
 }
 
 func (p *Proxy) onReq(req *http.Request, gctx *goproxy.ProxyCtx) (*http.Request, *http.Response) {

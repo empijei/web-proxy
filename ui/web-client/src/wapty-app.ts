@@ -12,6 +12,7 @@ import './wapty-scope-view.js';
 import './wapty-rewrite-view.js';
 import './wapty-decoder-view.js';
 import './wapty-ai-view.js';
+import './wapty-ws-view.js';
 import type { TabData, WTKTabs } from './wtk-tabs.js';
 import type { WaptyHistoryView } from './wapty-history-view.js';
 import type { InterceptBadgeDetail } from './wapty-intercept-view.js';
@@ -26,6 +27,12 @@ import {
   EXPORT_REPORT_PATH,
   fetchSessionInfo,
 } from './model/mvp5-api.js';
+import { switchProjectSession } from './model/mvp6-api.js';
+import {
+  AgentGuardrails,
+  getAgentGuardrails,
+  setAgentGuardrails,
+} from './model/collab-api.js';
 
 interface SendToRepeaterDetail {
   sourceRoundTripID?: number;
@@ -60,6 +67,16 @@ export class WaptyApp extends LitElement {
   @state() private interceptEnabled = false;
 
   @state() private projectName = 'default';
+
+  @state() private projects: string[] = ['default'];
+
+  @state() private proxyAddr = '127.0.0.1:8989';
+
+  @state() private caSPKIHash = '';
+
+  @state() private copiedBrowserCmd = false;
+
+  @state() private agentGuardrails: AgentGuardrails | null = null;
 
   @state() private scopeRules: ScopeRule[] = [];
 
@@ -108,14 +125,50 @@ export class WaptyApp extends LitElement {
       letter-spacing: 0.02em;
       margin: 0;
     }
-    .project-pill {
+    .project-select {
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 5px;
+      background: rgba(148, 163, 184, 0.16);
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      color: #f8fafc;
+      cursor: pointer;
+    }
+    .project-select option {
+      background: #0f172a;
+      color: #f8fafc;
+    }
+    .mini-header-btn {
+      font-family: inherit;
       font-size: 11px;
       font-weight: 600;
-      padding: 2px 9px;
-      border-radius: 999px;
-      background: rgba(148, 163, 184, 0.16);
-      border: 1px solid rgba(148, 163, 184, 0.25);
+      padding: 3px 8px;
+      border-radius: 5px;
+      background: rgba(148, 163, 184, 0.14);
+      border: 1px solid rgba(148, 163, 184, 0.28);
       color: #e2e8f0;
+      cursor: pointer;
+    }
+    .mini-header-btn:hover {
+      background: rgba(255, 255, 255, 0.16);
+    }
+    .ai-pill {
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+      border: 1px solid rgba(74, 222, 128, 0.45);
+      background: rgba(22, 163, 74, 0.22);
+      color: #bbf7d0;
+      cursor: pointer;
+    }
+    .ai-pill.readonly {
+      border-color: rgba(251, 191, 36, 0.5);
+      background: rgba(217, 119, 6, 0.25);
+      color: #fde68a;
     }
     .intercept-pill {
       font-size: 11px;
@@ -196,8 +249,74 @@ export class WaptyApp extends LitElement {
     try {
       const info = await fetchSessionInfo({});
       this.projectName = info.ProjectName || 'default';
+      this.projects =
+        info.Projects && info.Projects.length > 0
+          ? info.Projects
+          : [this.projectName];
+      if (!this.projects.includes(this.projectName)) {
+        this.projects = [...this.projects, this.projectName].sort();
+      }
+      if (info.ProxyAddr) this.proxyAddr = info.ProxyAddr;
+      if (info.CASPKIHash) this.caSPKIHash = info.CASPKIHash;
     } catch {
       // ignore if offline in tests
+    }
+    try {
+      this.agentGuardrails = await getAgentGuardrails({});
+    } catch {
+      // ignore
+    }
+  }
+
+  private async _switchProject(name: string) {
+    const trimmed = name.trim();
+    if (!trimmed || trimmed === this.projectName) return;
+    try {
+      await switchProjectSession({ ProjectName: trimmed });
+      window.location.reload();
+    } catch {
+      // ignore
+    }
+  }
+
+  private async _promptNewProject() {
+    const name = window.prompt('Enter new project name (e.g. acme-audit):');
+    if (name && name.trim()) {
+      await this._switchProject(name.trim());
+    }
+  }
+
+  private async _toggleAIReadOnly() {
+    if (!this.agentGuardrails) return;
+    try {
+      this.agentGuardrails = await setAgentGuardrails({
+        ...this.agentGuardrails,
+        ActiveRequestsEnabled: !this.agentGuardrails.ActiveRequestsEnabled,
+      });
+    } catch {
+      // ignore
+    }
+  }
+
+  private async _copyBrowserCmd() {
+    const parts = [
+      'google-chrome',
+      `--proxy-server=http://${this.proxyAddr}`,
+      this.caSPKIHash
+        ? `--ignore-certificate-errors-spki-list=${this.caSPKIHash}`
+        : '',
+      '--user-data-dir=/tmp/wapty-chrome',
+      '--no-first-run',
+      window.location.origin,
+    ].filter(Boolean);
+    try {
+      await navigator.clipboard.writeText(parts.join(' '));
+      this.copiedBrowserCmd = true;
+      window.setTimeout(() => {
+        this.copiedBrowserCmd = false;
+      }, 1500);
+    } catch {
+      this.copiedBrowserCmd = false;
     }
   }
 
@@ -351,6 +470,13 @@ export class WaptyApp extends LitElement {
         content: () => html`<wapty-decoder-view></wapty-decoder-view>`,
       },
       {
+        label: 'WebSockets',
+        content: () =>
+          html`<wapty-ws-view
+            .autoConnect=${this.autoConnect}
+          ></wapty-ws-view>`,
+      },
+      {
         label: 'AI / MCP',
         content: () =>
           html`<wapty-ai-view .autoLoad=${this.autoConnect}></wapty-ai-view>`,
@@ -376,12 +502,56 @@ export class WaptyApp extends LitElement {
             </svg>
             <h1 class="brand">Wapty</h1>
           </div>
-          <span class="project-pill">Project: ${this.projectName}</span>
+          <select
+            class="project-select"
+            aria-label="Active project"
+            .value=${this.projectName}
+            @change=${(e: Event) =>
+              this._switchProject((e.target as HTMLSelectElement).value)}
+          >
+            ${this.projects.map(
+              p =>
+                html`<option value="${p}" ?selected=${p === this.projectName}>
+                  Project: ${p}
+                </option>`,
+            )}
+          </select>
+          <button
+            type="button"
+            class="mini-header-btn"
+            aria-label="New project"
+            @click=${this._promptNewProject}
+          >
+            + Project
+          </button>
+          ${this.agentGuardrails
+            ? html`
+                <button
+                  type="button"
+                  class="ai-pill ${this.agentGuardrails.ActiveRequestsEnabled
+                    ? ''
+                    : 'readonly'}"
+                  aria-label="Toggle AI agent active requests"
+                  @click=${this._toggleAIReadOnly}
+                >
+                  ${this.agentGuardrails.ActiveRequestsEnabled
+                    ? 'AI: Active'
+                    : 'AI: Read-Only'}
+                </button>
+              `
+            : ''}
           ${this.interceptEnabled
             ? html`<span class="intercept-pill">● Intercept ON</span>`
             : ''}
         </div>
         <div class="header-actions">
+          <button
+            type="button"
+            aria-label="Copy browser launch command"
+            @click=${this._copyBrowserCmd}
+          >
+            ${this.copiedBrowserCmd ? 'Copied Cmd!' : 'Browser Cmd'}
+          </button>
           <a href="${EXPORT_HAR_PATH}" download="wapty-history.har"
             >Export HAR</a
           >
