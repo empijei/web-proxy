@@ -11,6 +11,8 @@ import (
 	"strings"
 )
 
+const maxInterceptBodyBytes = 16 * 1024 * 1024
+
 // splitRawHTTP splits raw HTTP text into header lines (normalized to CRLF) and
 // verbatim body bytes.
 func splitRawHTTP(raw string) (head, body string) {
@@ -62,7 +64,7 @@ func DumpRequestForEdit(req *http.Request) (string, error) {
 	var bodyBytes []byte
 	if req.Body != nil {
 		var err error
-		bodyBytes, err = io.ReadAll(req.Body)
+		bodyBytes, err = io.ReadAll(io.LimitReader(req.Body, maxInterceptBodyBytes))
 		if err != nil {
 			return "", fmt.Errorf("read request body: %w", err)
 		}
@@ -96,7 +98,7 @@ func DumpResponseForEdit(resp *http.Response) (string, error) {
 	var bodyBytes []byte
 	if resp.Body != nil {
 		var err error
-		bodyBytes, err = io.ReadAll(resp.Body)
+		bodyBytes, err = io.ReadAll(io.LimitReader(resp.Body, maxInterceptBodyBytes))
 		if err != nil {
 			return "", fmt.Errorf("read response body: %w", err)
 		}
@@ -126,7 +128,7 @@ func parseEditedRequest(editedRaw string, keepContentLength bool) (*http.Request
 	if err != nil {
 		return nil, nil, fmt.Errorf("parse edited HTTP request: %w", err)
 	}
-	bodyBytes, err := io.ReadAll(parsed.Body)
+	bodyBytes, err := io.ReadAll(io.LimitReader(parsed.Body, maxInterceptBodyBytes))
 	if err != nil {
 		return nil, nil, fmt.Errorf("read edited request body: %w", err)
 	}
@@ -153,7 +155,7 @@ func parseEditedResponse(editedRaw string, req *http.Request, keepContentLength 
 		return parsedResponse{}, fmt.Errorf("parse edited HTTP response: %w", err)
 	}
 	defer func() { _ = parsed.Body.Close() }()
-	bodyBytes, err := io.ReadAll(parsed.Body)
+	bodyBytes, err := io.ReadAll(io.LimitReader(parsed.Body, maxInterceptBodyBytes))
 	if err != nil {
 		return parsedResponse{}, fmt.Errorf("read edited response body: %w", err)
 	}

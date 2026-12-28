@@ -69,13 +69,19 @@ func StoreCA(certDir string, caCert, caKey []byte) error {
 
 // GenerateCA generates the cert.pem and key.pem files to create a new Certificate Authority.
 func GenerateCA() (caCert, caKey []byte, _ error) {
-	priv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, nil, fmt.Errorf("generate CA private key: %w", err)
+	}
 
 	{ // Cert (Public)
 		pub := &priv.PublicKey
 		now := time.Now()
 		serialNumberLimit := new(big.Int).Lsh(big.NewInt(1), 128) //nolint: mnd // It's to generate the cert.
-		serialNumber, _ := rand.Int(rand.Reader, serialNumberLimit)
+		serialNumber, err := rand.Int(rand.Reader, serialNumberLimit)
+		if err != nil {
+			return nil, nil, fmt.Errorf("generate CA serial number: %w", err)
+		}
 		template := x509.Certificate{
 			SerialNumber:          serialNumber,
 			Subject:               pkix.Name{Organization: []string{"WAPTY Suite"}},

@@ -6,6 +6,7 @@ export const REWRITE_ADD_PATH = `${REWRITE_LIST_PATH}/add`;
 export const REWRITE_TOGGLE_PATH = `${REWRITE_LIST_PATH}/toggle`;
 export const REWRITE_DELETE_PATH = `${REWRITE_LIST_PATH}/delete`;
 
+export const FUZZER_START_PATH = `${API_PATH}/fuzzer/start`;
 export const FUZZER_RUN_PATH = `${API_PATH}/fuzzer/run`;
 export const FUZZER_WORDLISTS_PATH = `${API_PATH}/fuzzer/wordlists`;
 
@@ -47,6 +48,14 @@ export interface FuzzerRunRequest {
   MaxRequestsPerSec?: number;
   FollowRedirects?: boolean;
   EnforceScope?: boolean;
+}
+
+export interface FuzzerStartResponse {
+  RunID: string;
+}
+
+export interface FuzzerStreamRequest {
+  RunID: string;
 }
 
 export interface FuzzerResult {
@@ -118,6 +127,11 @@ export const listFuzzerWordlists = RemoteJSONEndpoint<
   { Wordlists: FuzzerWordlistInfo[] },
   Record<string, never>
 >('GET', '', FUZZER_WORDLISTS_PATH);
+
+export const startFuzzerRun = RemoteJSONEndpoint<
+  FuzzerStartResponse,
+  FuzzerRunRequest
+>('POST', '', FUZZER_START_PATH);
 
 export const fetchSitemap = RemoteJSONEndpoint<
   HistorySitemapResponse,

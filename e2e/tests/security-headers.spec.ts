@@ -165,7 +165,8 @@ test.describe('Wapty Security Headers — Strict Nonce CSP, Trusted Types, COOP 
     expect(nonceMatch2).not.toBeNull();
     expect(nonceMatch2![1]).not.toBe(nonceMatch1![1]);
 
-    // Verify Cross-Origin Request Protection blocks cross-site POST to /mcp.
+    // Verify Cross-Origin Request Protection blocks cross-site POST to /mcp
+    // and Fetch-metadata guard blocks cross-site GET to /api/fuzzer/run.
     const csrfRes = await page.request.post(`${session.uiURL}/mcp`, {
       headers: {
         'Sec-Fetch-Site': 'cross-site',
@@ -175,6 +176,22 @@ test.describe('Wapty Security Headers — Strict Nonce CSP, Trusted Types, COOP 
       data: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
     });
     expect(csrfRes.status()).toBe(403);
+
+    const crossGetRes = await page.request.get(
+      `${session.uiURL}/api/fuzzer/run`,
+      {
+        headers: {
+          'Sec-Fetch-Site': 'cross-site',
+        },
+      },
+    );
+    expect(crossGetRes.status()).toBe(403);
+
+    // Verify HostGuard blocks DNS rebinding Host headers.
+    const rebindRes = await page.request.get(`${session.uiURL}/api/session`, {
+      headers: { Host: 'evil.rebind.example:8080' },
+    });
+    expect(rebindRes.status()).toBe(403);
 
     // Verify header AI: Active / Read-Only pill stays in sync with AI / MCP tab checkbox.
     const aiPill = page.getByRole('button', {
@@ -196,7 +213,7 @@ test.describe('Wapty Security Headers — Strict Nonce CSP, Trusted Types, COOP 
     await expect(aiPill).toHaveText('AI: Active');
   });
 
-  test('unlocks bearer-token-protected UI via the 401 prompt banner', async ({
+  test('unlocks bearer-token-protected UI via HttpOnly cookie login and rejects ?token= URLs', async ({
     page,
   }) => {
     const authSession = await WaptySession.start({
@@ -204,6 +221,13 @@ test.describe('Wapty Security Headers — Strict Nonce CSP, Trusted Types, COOP 
     });
     try {
       await authSession.sendProxiedRequest({ path: '/protected-check' });
+
+      // Direct ?token= query param must be rejected with 401.
+      const queryAuth = await page.request.get(
+        `${authSession.uiURL}/api/export/har?token=e2e-secret-token`,
+      );
+      expect(queryAuth.status()).toBe(401);
+
       await page.goto(authSession.uiURL);
 
       const tokenInput = page.getByLabel('Bearer auth token');
@@ -215,6 +239,10 @@ test.describe('Wapty Security Headers — Strict Nonce CSP, Trusted Types, COOP 
       const histRows = page.locator('wapty-history-view wtk-table tbody tr');
       await expect(histRows).toHaveCount(1);
       await expect(histRows.first()).toContainText('/protected-check');
+
+      // Session cookie must be HttpOnly (not visible to document.cookie).
+      const visibleCookies = await page.evaluate(() => document.cookie);
+      expect(visibleCookies).not.toContain('wapty_session');
     } finally {
       await authSession.stop();
     }

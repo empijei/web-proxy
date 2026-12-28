@@ -28,6 +28,8 @@ import (
 const (
 	defaultMaxReqPerMin     = 60
 	defaultMaxResponseBytes = 4096
+	maxReplayBodyBytes      = 16 * 1024 * 1024
+	maxRedirectHops         = 10
 	defaultReplayTimeout    = 15 * time.Second
 	rateWindow              = time.Minute
 )
@@ -40,9 +42,10 @@ type Service struct {
 	allocID func() ui.RoundTripID
 	now     func() time.Time
 
-	mu         sync.Mutex
-	guardrails ui.AgentGuardrails
-	reqTimes   []time.Time
+	mu                 sync.Mutex
+	guardrails         ui.AgentGuardrails
+	reqTimes           []time.Time
+	blockedAuthorities []string
 }
 
 // NewService constructs an agent Service with safe default guardrails
@@ -81,15 +84,72 @@ func (s *Service) SetGuardrails(g ui.AgentGuardrails) ui.AgentGuardrails {
 	return g
 }
 
-func (s *Service) checkRateLimit(maxPerMin int) error {
+// SetBlockedAuthorities configures host:port listeners (such as Wapty's own UI and proxy servers)
+// that AI agents are never permitted to target, preventing self-SSRF control-plane escalation.
+func (s *Service) SetBlockedAuthorities(addrs ...string) {
+	s.mu.Lock()
+	s.blockedAuthorities = append([]string(nil), addrs...)
+	s.mu.Unlock()
+}
+
+// IsBlockedAuthority reports whether authority targets one of the blocked control-plane listeners.
+func (s *Service) IsBlockedAuthority(authority string) bool {
+	s.mu.Lock()
+	blocked := append([]string(nil), s.blockedAuthorities...)
+	s.mu.Unlock()
+	return matchesBlockedAuthority(authority, blocked)
+}
+
+func matchesBlockedAuthority(authority string, blocked []string) bool {
+	if len(blocked) == 0 || strings.TrimSpace(authority) == "" {
+		return false
+	}
+	targetHost, targetPort := splitHostPortLoose(authority)
+	targetLoopback := isLoopbackOrWildcard(targetHost)
+	for _, b := range blocked {
+		bh, bp := splitHostPortLoose(b)
+		if bp != "" && targetPort != "" && bp != targetPort {
+			continue
+		}
+		if strings.EqualFold(targetHost, bh) {
+			return true
+		}
+		if targetLoopback && isLoopbackOrWildcard(bh) && bp == targetPort {
+			return true
+		}
+	}
+	return false
+}
+
+func splitHostPortLoose(addr string) (host, port string) {
+	trimmed := strings.TrimSpace(addr)
+	if h, p, err := net.SplitHostPort(trimmed); err == nil {
+		return strings.Trim(h, "[]"), p
+	}
+	return strings.Trim(trimmed, "[]"), ""
+}
+
+func isLoopbackOrWildcard(host string) bool {
+	if strings.EqualFold(host, "localhost") || host == "0.0.0.0" || host == "::" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && (ip.IsLoopback() || ip.IsUnspecified())
+}
+
+// CheckRateLimitN reserves n request slots against the configured MaxRequestsPerMin guardrail.
+func (s *Service) CheckRateLimitN(n int) error {
+	if n <= 0 {
+		n = 1
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maxPerMin := s.guardrails.MaxRequestsPerMin
 	if maxPerMin <= 0 {
 		return nil
 	}
 	now := s.now()
 	cutoff := now.Add(-rateWindow)
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	kept := s.reqTimes[:0]
 	for _, ts := range s.reqTimes {
 		if ts.After(cutoff) {
@@ -97,14 +157,20 @@ func (s *Service) checkRateLimit(maxPerMin int) error {
 		}
 	}
 	s.reqTimes = kept
-	if len(s.reqTimes) >= maxPerMin {
+	if len(s.reqTimes)+n > maxPerMin {
 		return &srpc.WireError{
 			Code: http.StatusTooManyRequests,
 			Msg:  fmt.Sprintf("agent rate limit exceeded (%d requests/min)", maxPerMin),
 		}
 	}
-	s.reqTimes = append(s.reqTimes, now)
+	for range n {
+		s.reqTimes = append(s.reqTimes, now)
+	}
 	return nil
+}
+
+func (s *Service) checkRateLimit(_ int) error {
+	return s.CheckRateLimitN(1)
 }
 
 func isMutatingMethod(method string) bool {
@@ -227,7 +293,7 @@ func (s *Service) buildRequest(ctx context.Context, req ui.AgentReplayRequest) (
 			Msg:  fmt.Sprintf("parse request: %v", err),
 		}
 	}
-	bodyBytes, err = io.ReadAll(parsed.Body)
+	bodyBytes, err = io.ReadAll(io.LimitReader(parsed.Body, maxReplayBodyBytes))
 	_ = parsed.Body.Close()
 	if err != nil {
 		return nil, "", "", nil, fmt.Errorf("read request body: %w", err)
@@ -276,6 +342,36 @@ func (s *Service) buildRequest(ctx context.Context, req ui.AgentReplayRequest) (
 	return parsed, scheme, authority, bodyBytes, nil
 }
 
+func (s *Service) newReplayClient(req ui.AgentReplayRequest, g ui.AgentGuardrails) *http.Client {
+	client := &http.Client{
+		Timeout: defaultReplayTimeout,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{
+				InsecureSkipVerify: true, //nolint:gosec // Pentesting replay supports self-signed targets.
+			},
+		},
+	}
+	if !req.FollowRedirects {
+		client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		}
+		return client
+	}
+	client.CheckRedirect = func(nextReq *http.Request, via []*http.Request) error {
+		if len(via) >= maxRedirectHops {
+			return errors.New("stopped after 10 redirects")
+		}
+		if s.IsBlockedAuthority(nextReq.URL.Host) {
+			return fmt.Errorf("redirect target %s matches Wapty's own control plane and is blocked", nextReq.URL.Host)
+		}
+		if g.EnforceScope && s.scope != nil && !s.scope.InScopeStrict(nextReq.URL.Scheme, nextReq.URL.Host, nextReq.URL.Path) {
+			return fmt.Errorf("redirect target %s is out of scope", nextReq.URL.String())
+		}
+		return nil
+	}
+	return client
+}
+
 // Replay executes a guarded HTTP request on behalf of an AI agent and records
 // it into SQLite history under ProxyName = "agent:<name>".
 func (s *Service) Replay(ctx context.Context, req ui.AgentReplayRequest) (ui.AgentReplayResponse, error) {
@@ -292,10 +388,17 @@ func (s *Service) Replay(ctx context.Context, req ui.AgentReplayRequest) (ui.Age
 		return ui.AgentReplayResponse{}, err
 	}
 
-	if g.EnforceScope && s.scope != nil && !s.scope.InScope(scheme, authority, parsed.URL.Path) {
+	if s.IsBlockedAuthority(authority) {
 		return ui.AgentReplayResponse{}, &srpc.WireError{
 			Code: http.StatusForbidden,
-			Msg:  fmt.Sprintf("target %s://%s%s is out of scope (enable it in Target Scope or disable EnforceScope)", scheme, authority, parsed.URL.Path),
+			Msg:  fmt.Sprintf("target %s://%s matches Wapty's own control plane and is blocked", scheme, authority),
+		}
+	}
+
+	if g.EnforceScope && s.scope != nil && !s.scope.InScopeStrict(scheme, authority, parsed.URL.Path) {
+		return ui.AgentReplayResponse{}, &srpc.WireError{
+			Code: http.StatusForbidden,
+			Msg:  fmt.Sprintf("target %s://%s%s is out of scope (add an include rule in Target Scope or disable EnforceScope)", scheme, authority, parsed.URL.Path),
 		}
 	}
 
@@ -322,7 +425,7 @@ func (s *Service) Replay(ctx context.Context, req ui.AgentReplayRequest) (ui.Age
 		}
 		// Refresh bodyBytes in case the human edited the request before approving.
 		if parsed.Body != nil {
-			bodyBytes, _ = io.ReadAll(parsed.Body)
+			bodyBytes, _ = io.ReadAll(io.LimitReader(parsed.Body, maxReplayBodyBytes))
 			_ = parsed.Body.Close()
 			parsed.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 		}
@@ -335,20 +438,8 @@ func (s *Service) Replay(ctx context.Context, req ui.AgentReplayRequest) (ui.Age
 		parsed.Body = http.NoBody
 	}
 
-	client := &http.Client{
-		Timeout: defaultReplayTimeout,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{
-				InsecureSkipVerify: true, //nolint:gosec // Pentesting replay supports self-signed targets.
-			},
-		},
-	}
+	client := s.newReplayClient(req, g)
 	defer client.CloseIdleConnections()
-	if !req.FollowRedirects {
-		client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
-			return http.ErrUseLastResponse
-		}
-	}
 
 	sentAt := s.now()
 	start := time.Now()
@@ -362,7 +453,7 @@ func (s *Service) Replay(ctx context.Context, req ui.AgentReplayRequest) (ui.Age
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxReplayBodyBytes))
 	if err != nil {
 		return ui.AgentReplayResponse{}, fmt.Errorf("read replay response body: %w", err)
 	}

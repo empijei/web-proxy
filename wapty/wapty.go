@@ -42,6 +42,8 @@ const (
 
 	magicProxyHost     = "wapty"
 	readHeaderTimeout  = 10 * time.Second
+	idleTimeout        = 60 * time.Second
+	maxHeaderBytes     = 1 << 20
 	shutdownTimeout    = 5 * time.Second
 	defaultProjectName = "default"
 )
@@ -58,8 +60,12 @@ type Config struct {
 	UIAddr string
 	// DevUIDir, if non-empty, serves UI files from disk instead of embedded assets.
 	DevUIDir string
-	// AuthToken, if non-empty, protects /api/* and /mcp endpoints with a Bearer token.
+	// AuthToken, if non-empty, protects /api/* and /mcp endpoints with a Bearer token or HttpOnly session cookie.
 	AuthToken string
+	// ProxyAuth, if non-empty ("user:pass"), requires Basic Proxy-Authorization on MITM proxy requests.
+	ProxyAuth string
+	// AllowedHosts is an optional comma-separated list of additional Host headers accepted by the UI server.
+	AllowedHosts string
 }
 
 func resolveProjectDB(dataDir, project string) (projectName, dbPath string) {
@@ -154,6 +160,7 @@ type sessionHub struct {
 	certPEM   []byte
 	spkiPin   string
 	proxyAddr string
+	uiAddr    string
 	p         *proxy.Proxy
 	switchMu  sync.Mutex
 	cur       atomic.Pointer[activeSession]
@@ -244,7 +251,9 @@ func (h *sessionHub) openSession(runCtx context.Context, project string) (*activ
 	}
 
 	fz := fuzzer.NewService(sm)
+	fz.SetBlockedAuthorities(h.uiAddr, h.proxyAddr)
 	ag := agent.NewService(rec, sm, ie, allocID)
+	ag.SetBlockedAuthorities(h.uiAddr, h.proxyAddr)
 	mcpSrv := mcp.NewServer(rec, sm, rep, col, ag)
 	mcpSrv.SetFuzzer(fz)
 	mcpSrv.SetRewrite(rw)
@@ -354,6 +363,15 @@ func Run(ctx context.Context, cfg Config) error {
 		_ = uiLn.Close()
 		return fmt.Errorf("create proxy: %w", err)
 	}
+	p.SetProxyAuth(cfg.ProxyAuth)
+	p.SetBlockedTargets(uiLn.Addr().String())
+
+	if !ui.IsLoopbackHost(cfg.UIAddr) && strings.TrimSpace(cfg.AuthToken) == "" {
+		l.Warnf("SECURITY WARNING: UI server bound to non-loopback address %q without -auth-token / WAPTY_AUTH_TOKEN!", cfg.UIAddr)
+	}
+	if !ui.IsLoopbackHost(cfg.ProxyAddr) && strings.TrimSpace(cfg.ProxyAuth) == "" {
+		l.Warnf("SECURITY WARNING: MITM proxy bound to non-loopback address %q without -proxy-auth / WAPTY_PROXY_AUTH!", cfg.ProxyAddr)
+	}
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -363,6 +381,7 @@ func Run(ctx context.Context, cfg Config) error {
 		certPEM:   cert,
 		spkiPin:   spkiPin,
 		proxyAddr: proxyLn.Addr().String(),
+		uiAddr:    uiLn.Addr().String(),
 		p:         p,
 	}
 
@@ -399,12 +418,26 @@ func Run(ctx context.Context, cfg Config) error {
 	)
 	p.SetWSObserver(func(wsCtx context.Context, streamID, host, path string, c2s, s2c io.Reader) {
 		if cur := hub.current(); cur != nil {
+			if cur.sm != nil && cur.sm.RecordInScopeOnly() && !cur.sm.InScope("ws", host, path) {
+				var drainWG sync.WaitGroup
+				drainWG.Go(func() { _, _ = io.Copy(io.Discard, c2s) })
+				drainWG.Go(func() { _, _ = io.Copy(io.Discard, s2c) })
+				drainWG.Wait()
+				return
+			}
 			cur.wsr.ObserveStream(wsCtx, streamID, host, path, c2s, s2c)
 		}
 	})
 
+	var extraHosts []string
+	for part := range strings.SplitSeq(cfg.AllowedHosts, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			extraHosts = append(extraHosts, trimmed)
+		}
+	}
+
 	staticHandler := ui.StaticHandler(cfg.DevUIDir)
-	rootHandler := ui.SecurityHeaders(api.WithAuth(cfg.AuthToken, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	rootHandler := ui.HostGuard(uiLn.Addr().String(), extraHosts, ui.SecurityHeaders(api.WithAuth(cfg.AuthToken, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
 		if strings.HasPrefix(path, ui.APIPath+"/") || path == ui.APIPath || path == ui.MCPPath || path == ui.CACertPath {
 			if cur := hub.current(); cur != nil {
@@ -415,16 +448,20 @@ func Run(ctx context.Context, cfg Config) error {
 			return
 		}
 		staticHandler.ServeHTTP(w, r)
-	})))
+	}))))
 
 	proxySrv := &http.Server{
 		Handler:           p.Handler(),
 		ReadHeaderTimeout: readHeaderTimeout,
+		IdleTimeout:       idleTimeout,
+		MaxHeaderBytes:    maxHeaderBytes,
 		BaseContext:       func(net.Listener) context.Context { return runCtx },
 	}
 	uiSrv := &http.Server{
 		Handler:           rootHandler,
 		ReadHeaderTimeout: readHeaderTimeout,
+		IdleTimeout:       idleTimeout,
+		MaxHeaderBytes:    maxHeaderBytes,
 		BaseContext:       func(net.Listener) context.Context { return runCtx },
 	}
 

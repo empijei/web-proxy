@@ -102,27 +102,31 @@ func TestFuzzerPayloadsScopeBaselineAndSSE(t *testing.T) {
 	a.Is(http.StatusOK, numRes[1].StatusCode)
 	a.Is(true, numRes[1].Interesting)
 
-	// 4. Built-in common-paths wordlist via SSE API.
+	// 4. Built-in common-paths wordlist via POST-start + SSE stream API.
 	mux := http.NewServeMux()
 	svc.RegisterAPI(mux)
 	apiSrv := httptest.NewServer(mux)
 	t.Cleanup(apiSrv.Close)
 
 	wlRPC := ui.FuzzerWordlistsEP.RemoteWithOrigin(apiSrv.URL)
+	startRPC := ui.FuzzerStartEP.RemoteWithOrigin(apiSrv.URL)
 	runRPC := ui.FuzzerRunEP.RemoteWithOrigin(apiSrv.URL)
 
 	wlResp := a.Do(wlRPC(ctx, ui.FuzzerWordlistsRequest{}))
 	a.Is(len(wls), len(wlResp.Wordlists))
 
-	stream := a.Do(runRPC(ctx, ui.FuzzerRunRequest{
+	started := a.Do(startRPC(ctx, ui.FuzzerRunRequest{
 		Scheme:            "http",
 		Host:              host,
 		Port:              port,
 		RawRequest:        "GET /§p§ HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
 		Wordlist:          "common-paths",
 		Concurrency:       4,
-		MaxRequestsPerSec: 200,
+		MaxRequestsPerSec: 2_000_000_000, // Huge RPS must clamp cleanly without ticker panic.
 	}))
+	a.Be(started.RunID != "")
+
+	stream := a.Do(runRPC(ctx, ui.FuzzerStreamRequest(started)))
 	var streamed []ui.FuzzerResult
 	for item, streamErr := range stream {
 		a.No(streamErr)
@@ -136,4 +140,31 @@ func TestFuzzerPayloadsScopeBaselineAndSSE(t *testing.T) {
 		}
 	}
 	a.Is(true, foundAdmin)
+
+	// 5. Blocked control-plane authority is rejected unconditionally.
+	svc.SetBlockedAuthorities(host + ":" + strconv.Itoa(port))
+	_, blockedErr := svc.RunSync(ctx, ui.FuzzerRunRequest{
+		Scheme:     "http",
+		Host:       host,
+		Port:       port,
+		RawRequest: "GET /§p§ HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+		Payloads:   []string{"admin"},
+	})
+	a.Is(true, blockedErr != nil && strings.Contains(blockedErr.Error(), "control plane"))
+	svc.SetBlockedAuthorities()
+
+	// 6. Path-based exclude scope rule blocks rendered payload hitting /admin.
+	_ = a.Do(sm.Add(ctx, ui.ScopeAddRequest{Exclude: true, HostPattern: host, PathPrefix: "/admin"}))
+	pathScoped := a.Do(svc.RunSync(ctx, ui.FuzzerRunRequest{
+		Scheme:       "http",
+		Host:         host,
+		Port:         port,
+		RawRequest:   "GET /§p§ HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+		Payloads:     []string{"miss", "admin"},
+		Concurrency:  1,
+		EnforceScope: true,
+	}))
+	a.Is(2, len(pathScoped))
+	a.Is(http.StatusNotFound, pathScoped[0].StatusCode)
+	a.Is(true, strings.Contains(pathScoped[1].Error, "out of scope"))
 }

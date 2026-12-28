@@ -24,9 +24,8 @@ import type { ScopeRule } from './model/scope-api.js';
 import { CA_CERT_PATH } from './model/history-api.js';
 import {
   initAuthTokenFromURL,
+  loginWithToken,
   onAuthRequired,
-  setAuthToken,
-  withAuthPath,
 } from './model/api-client.js';
 import {
   EXPORT_HAR_PATH,
@@ -91,6 +90,8 @@ export class WaptyApp extends LitElement {
   @state() private authRequired = false;
 
   @state() private authTokenInput = '';
+
+  @state() private authError = '';
 
   private _unsubAuth?: () => void;
 
@@ -249,6 +250,10 @@ export class WaptyApp extends LitElement {
       color: #ffffff;
       cursor: pointer;
     }
+    .auth-error {
+      color: var(--wapty-danger, #b91c1c);
+      font-weight: 600;
+    }
     main {
       flex: 1;
       min-height: 0;
@@ -265,7 +270,6 @@ export class WaptyApp extends LitElement {
 
   connectedCallback() {
     super.connectedCallback();
-    initAuthTokenFromURL();
     this._unsubAuth = onAuthRequired(() => {
       this.authRequired = true;
     });
@@ -279,7 +283,13 @@ export class WaptyApp extends LitElement {
       // ignore storage errors
     }
     if (this.autoConnect) {
-      void this._loadSession();
+      void initAuthTokenFromURL().then(loggedIn => {
+        if (loggedIn) {
+          window.location.reload();
+          return;
+        }
+        void this._loadSession();
+      });
     }
   }
 
@@ -289,13 +299,20 @@ export class WaptyApp extends LitElement {
     this._unsubAuth = undefined;
   }
 
-  private _submitAuthToken(e: Event) {
+  private async _submitAuthToken(e: Event) {
     e.preventDefault();
     const token = this.authTokenInput.trim();
     if (!token) return;
-    setAuthToken(token);
-    this.authRequired = false;
-    window.location.reload();
+    this.authError = '';
+    try {
+      await loginWithToken(token);
+      this.authRequired = false;
+      this.authTokenInput = '';
+      window.location.reload();
+    } catch (err) {
+      this.authError =
+        err instanceof Error ? err.message : 'Authentication failed';
+    }
   }
 
   private _toggleTheme() {
@@ -622,12 +639,10 @@ export class WaptyApp extends LitElement {
           >
             ${this.copiedBrowserCmd ? 'Copied Cmd!' : 'Browser Cmd'}
           </button>
-          <a href="${withAuthPath(EXPORT_HAR_PATH)}" download="wapty-history.har"
+          <a href="${EXPORT_HAR_PATH}" download="wapty-history.har"
             >Export HAR</a
           >
-          <a
-            href="${withAuthPath(EXPORT_REPORT_PATH)}"
-            download="wapty-report.md"
+          <a href="${EXPORT_REPORT_PATH}" download="wapty-report.md"
             >Export Report (.md)</a
           >
           <a href="${CA_CERT_PATH}" download="wapty-ca.crt"
@@ -664,6 +679,9 @@ export class WaptyApp extends LitElement {
                 }}
               />
               <button type="submit">Unlock</button>
+              ${this.authError
+                ? html`<span class="auth-error">${this.authError}</span>`
+                : ''}
             </form>
           `
         : ''}

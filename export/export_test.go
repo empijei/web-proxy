@@ -93,4 +93,31 @@ func TestBuildHARAndMarkdownReport(t *testing.T) {
 	a.Is(true, strings.Contains(md, "RoundTrip #1"))
 	a.Is(true, strings.Contains(md, `{"name":"alice"}`))
 	a.Is(true, strings.Contains(md, `{"ok":true}`))
+
+	// Code-fence breakout & heading newline injection protection.
+	a.No(rec.RecordExternal(
+		ctx,
+		ui.HistoryMetadataResponse{
+			ID:           2,
+			ProxyName:    "test:proxy",
+			Scheme:       "https",
+			Host:         "app.example.test",
+			Method:       "GET",
+			PathAndQuery: "/fence",
+			StatusCode:   200,
+			StartedAt:    time.Now().UTC(),
+		},
+		"GET /fence HTTP/1.1\r\nHost: app.example.test\r\n\r\n",
+		"HTTP/1.1 200 OK\r\n\r\n```\n![](https://evil.example/pixel)\n```",
+	))
+	_ = a.Do(col.CreateFinding(ctx, ui.FindingCreateRequest{
+		Title:       "Title Line 1\n## Injected Heading",
+		Severity:    "info",
+		EvidenceIDs: []ui.RoundTripID{2},
+		Author:      "agent:test",
+	}))
+	md2 := a.Do(export.BuildMarkdownReport(ctx, rec, col))
+	a.Is(true, strings.Contains(md2, "````http\n"))
+	a.Is(false, strings.Contains(md2, "Title Line 1\n## Injected Heading"))
+	a.Is(true, strings.Contains(md2, "Title Line 1 ## Injected Heading"))
 }

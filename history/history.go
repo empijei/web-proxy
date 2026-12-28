@@ -2,10 +2,12 @@
 package history
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -23,10 +25,77 @@ import (
 )
 
 const (
-	getUntilPageSize   = 256
-	defaultSearchLimit = 200
-	maxSearchLimit     = 1000
+	getUntilPageSize    = 256
+	defaultSearchLimit  = 200
+	maxSearchLimit      = 1000
+	maxHistoryBodyBytes = 16 * 1024 * 1024
 )
+
+type combinedReadCloser struct {
+	io.Reader
+	io.Closer
+}
+
+func readBoundedPrefix(body io.ReadCloser, maxBytes int64) (prefix []byte, restored io.ReadCloser, truncated bool, err error) {
+	if body == nil || body == http.NoBody {
+		return nil, body, false, nil
+	}
+	buf, err := io.ReadAll(io.LimitReader(body, maxBytes+1))
+	if err != nil {
+		return buf, combinedReadCloser{Reader: io.MultiReader(bytes.NewReader(buf), body), Closer: body}, false, err
+	}
+	if int64(len(buf)) > maxBytes {
+		return buf[:maxBytes], combinedReadCloser{Reader: io.MultiReader(bytes.NewReader(buf), body), Closer: body}, true, nil
+	}
+	_ = body.Close()
+	return buf, io.NopCloser(bytes.NewReader(buf)), false, nil
+}
+
+func dumpRequestBounded(req *http.Request) ([]byte, error) {
+	head, err := httputil.DumpRequest(req, false)
+	if err != nil {
+		return nil, err
+	}
+	prefix, restored, truncated, err := readBoundedPrefix(req.Body, maxHistoryBodyBytes)
+	req.Body = restored
+	if err != nil {
+		return head, err
+	}
+	if len(prefix) == 0 {
+		return head, nil
+	}
+	var out bytes.Buffer
+	out.Grow(len(head) + len(prefix) + 64) //nolint:mnd // Small slack for truncation suffix.
+	out.Write(head)
+	out.Write(prefix)
+	if truncated {
+		out.WriteString("\n... [body truncated at 16 MiB]")
+	}
+	return out.Bytes(), nil
+}
+
+func dumpResponseBounded(resp *http.Response) ([]byte, error) {
+	head, err := httputil.DumpResponse(resp, false)
+	if err != nil {
+		return nil, err
+	}
+	prefix, restored, truncated, err := readBoundedPrefix(resp.Body, maxHistoryBodyBytes)
+	resp.Body = restored
+	if err != nil {
+		return head, err
+	}
+	if len(prefix) == 0 {
+		return head, nil
+	}
+	var out bytes.Buffer
+	out.Grow(len(head) + len(prefix) + 64) //nolint:mnd // Small slack for truncation suffix.
+	out.Write(head)
+	out.Write(prefix)
+	if truncated {
+		out.WriteString("\n... [body truncated at 16 MiB]")
+	}
+	return out.Bytes(), nil
+}
 
 // Entry is an entry in the history.
 type Entry struct {
@@ -482,7 +551,7 @@ func (r *Recorder) onReq(ri proxy.RequestInterceptor) proxy.RequestInterceptor {
 			StartedAt:    r.now(),
 			ProxyName:    rt.ProxyName,
 		}
-		buf, err := httputil.DumpRequest(req, true)
+		buf, err := dumpRequestBounded(req)
 		if err != nil {
 			buf = nil
 			l.Errorf("Cannot dump request: %q: %v", overViewString(meta), err)
@@ -511,7 +580,7 @@ func (r *Recorder) onReq(ri proxy.RequestInterceptor) proxy.RequestInterceptor {
 			return resp
 		}
 
-		buf, err = httputil.DumpRequest(req, true)
+		buf, err = dumpRequestBounded(req)
 		if err != nil {
 			buf = nil
 			l.Errorf("Cannot dump modified request: %q: %v", overViewString(meta), err)
@@ -531,6 +600,9 @@ func (r *Recorder) onReq(ri proxy.RequestInterceptor) proxy.RequestInterceptor {
 
 func (r *Recorder) onResp(ri proxy.ResponseInterceptor) proxy.ResponseInterceptor {
 	return func(rt *proxy.RoundTrip, resp *http.Response) {
+		if resp == nil {
+			return
+		}
 		if skip, _ := skipRecordKey.Get(rt); skip {
 			ri(rt, resp)
 			return
@@ -541,7 +613,7 @@ func (r *Recorder) onResp(ri proxy.ResponseInterceptor) proxy.ResponseIntercepto
 			ctx = context.WithoutCancel(resp.Request.Context())
 		}
 
-		buf, err := httputil.DumpResponse(resp, true)
+		buf, err := dumpResponseBounded(resp)
 		if err != nil {
 			buf = nil
 			l.Errorf("Cannot dump response for roundtrip %d: %v", rt.ID, err)
@@ -579,7 +651,7 @@ func (r *Recorder) onResp(ri proxy.ResponseInterceptor) proxy.ResponseIntercepto
 		if !rt.ResponseEdited {
 			return
 		}
-		buf, err = httputil.DumpResponse(resp, true)
+		buf, err = dumpResponseBounded(resp)
 		if err != nil {
 			buf = nil
 			l.Errorf("Cannot dump modified response for roundtrip %d: %v", rt.ID, err)

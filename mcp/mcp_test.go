@@ -235,7 +235,25 @@ func TestMCPToolsGuardrailsAndStdioBridge(t *testing.T) {
 	a.Is(false, listFind.IsError)
 	a.Is(true, strings.Contains(listFind.Content[0].Text, "Potential IDOR"))
 
-	// 8. fuzz_request MCP tool runs bounded fuzz sweep with guardrails.
+	// 8. fuzz_request MCP tool enforces RequireApprovalForMutating and rate limits.
+	mutFuzz := callTool(t, mcpURL, "fuzz_request", map[string]any{
+		"scheme":      "https",
+		"host":        strings.TrimPrefix(remote, "https://"),
+		"raw_request": "POST /api/§item§ HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+		"payloads":    []string{"one"},
+	})
+	a.Is(true, mutFuzz.IsError)
+	a.Is(true, strings.Contains(mutFuzz.Content[0].Text, "RequireApprovalForMutating"))
+
+	// add_rewrite_rule is also blocked while RequireApprovalForMutating is enabled.
+	blockedRW := callTool(t, mcpURL, "add_rewrite_rule", map[string]any{
+		"phase":       "request",
+		"target":      "header",
+		"replacement": "X-MCP-Blocked: 1",
+	})
+	a.Is(true, blockedRW.IsError)
+	a.Is(true, strings.Contains(blockedRW.Content[0].Text, "RequireApprovalForMutating"))
+
 	fuzzRes := callTool(t, mcpURL, "fuzz_request", map[string]any{
 		"scheme":               "https",
 		"host":                 strings.TrimPrefix(remote, "https://"),
@@ -246,7 +264,13 @@ func TestMCPToolsGuardrailsAndStdioBridge(t *testing.T) {
 	a.Is(false, fuzzRes.IsError)
 	a.Is(true, strings.Contains(fuzzRes.Content[0].Text, `"total": 2`))
 
-	// 9. diff_entries, add_rewrite_rule, and list_rewrite_rules MCP tools.
+	// 9. diff_entries, add_rewrite_rule (with RequireApprovalForMutating disabled), and list_rewrite_rules.
+	ag.SetGuardrails(ui.AgentGuardrails{
+		ActiveRequestsEnabled:      true,
+		EnforceScope:               true,
+		MaxRequestsPerMin:          100,
+		RequireApprovalForMutating: false,
+	})
 	diffRes := callTool(t, mcpURL, "diff_entries", map[string]any{
 		"id_a": 1,
 		"id_b": 2,
@@ -265,6 +289,16 @@ func TestMCPToolsGuardrailsAndStdioBridge(t *testing.T) {
 	listRW := callTool(t, mcpURL, "list_rewrite_rules", map[string]any{})
 	a.Is(false, listRW.IsError)
 	a.Is(true, strings.Contains(listRW.Content[0].Text, "X-MCP-Rule: 1"))
+
+	// Control-plane self-SSRF is blocked unconditionally.
+	ag.SetBlockedAuthorities(strings.TrimPrefix(apiSrv.URL, "http://"))
+	selfSSRF := callTool(t, mcpURL, "replay_request", map[string]any{
+		"scheme":      "http",
+		"host":        strings.TrimPrefix(apiSrv.URL, "http://"),
+		"raw_request": "GET /api/session HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+	})
+	a.Is(true, selfSSRF.IsError)
+	a.Is(true, strings.Contains(selfSSRF.Content[0].Text, "control plane"))
 
 	// 10. Stdio bridge forwards JSON-RPC lines cleanly to /mcp.
 	stdioIn := strings.NewReader(`{"jsonrpc":"2.0","id":99,"method":"ping"}` + "\n")

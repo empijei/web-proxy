@@ -107,4 +107,34 @@ func TestSecurityHeadersCrossOriginProtection(t *testing.T) {
 	cli := doPost(nil)
 	defer func() { _ = cli.Body.Close() }()
 	a.Is(http.StatusOK, cli.StatusCode)
+
+	// Cross-site browser GET to /api/* must also be rejected with 403.
+	getReq := a.Do(http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/api/fuzzer/run", nil))
+	getReq.Header.Set("Sec-Fetch-Site", "cross-site")
+	crossGet := a.Do(http.DefaultClient.Do(getReq))
+	defer func() { _ = crossGet.Body.Close() }()
+	a.Is(http.StatusForbidden, crossGet.StatusCode)
+}
+
+func TestHostGuardBlocksDNSRebinding(t *testing.T) {
+	a := tst.Go(t)
+
+	handler := ui.HostGuard("127.0.0.1:8080", []string{"wapty.internal"}, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	checkHost := func(host string) int {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/session", nil)
+		req.Host = host
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		return rr.Code
+	}
+
+	a.Is(http.StatusOK, checkHost("127.0.0.1:8080"))
+	a.Is(http.StatusOK, checkHost("localhost:8080"))
+	a.Is(http.StatusOK, checkHost("[::1]:8080"))
+	a.Is(http.StatusOK, checkHost("wapty.internal:8080"))
+	a.Is(http.StatusForbidden, checkHost("evil.rebind.example:8080"))
+	a.Is(http.StatusForbidden, checkHost(""))
 }

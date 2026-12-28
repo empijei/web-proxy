@@ -112,6 +112,18 @@ function computeSimpleDiff(
   return out;
 }
 
+const MAX_CLIENT_DECOMPRESSED_BYTES = 4 * 1024 * 1024;
+
+const SAFE_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'image/avif',
+  'image/x-icon',
+  'image/vnd.microsoft.icon',
+]);
+
 async function tryDecompressStream(
   rawBody: string,
   encoding: string,
@@ -130,7 +142,43 @@ async function tryDecompressStream(
     const stream = new Blob([ab])
       .stream()
       .pipeThrough(new DecompressionStream(fmt));
-    return await new Response(stream).text();
+    const reader = stream.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    let truncated = false;
+    try {
+      for (;;) {
+        // eslint-disable-next-line no-await-in-loop
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          const remaining = MAX_CLIENT_DECOMPRESSED_BYTES - total;
+          if (value.byteLength > remaining) {
+            if (remaining > 0) {
+              chunks.push(value.subarray(0, remaining));
+              total += remaining;
+            }
+            truncated = true;
+            await reader.cancel();
+            break;
+          }
+          chunks.push(value);
+          total += value.byteLength;
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const c of chunks) {
+      merged.set(c, offset);
+      offset += c.length;
+    }
+    const text = new TextDecoder().decode(merged);
+    return truncated
+      ? `${text}\n... [decompressed output truncated at 4 MiB]`
+      : text;
   } catch {
     return null;
   }
@@ -179,6 +227,17 @@ function dechunkBody(raw: string): string {
   return raw;
 }
 
+function stripTerminalControlChars(value: string): string {
+  let out = '';
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0x20 && code !== 0x7f) {
+      out += value[i];
+    }
+  }
+  return out;
+}
+
 function shellEscape(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
@@ -188,7 +247,9 @@ export function buildCurlCommand(rawRequest: string, scheme = 'https'): string {
   const { head, body } = splitHTTPMessage(rawRequest);
   const lines = head.split(/\r?\n/);
   const requestLine = lines[0] || '';
-  const [method = 'GET', target = '/'] = requestLine.split(' ');
+  const [rawMethod = 'GET', rawTarget = '/'] = requestLine.split(' ');
+  const method = stripTerminalControlChars(rawMethod);
+  const target = stripTerminalControlChars(rawTarget);
 
   let host = '';
   const headers: string[] = [];
@@ -196,8 +257,9 @@ export function buildCurlCommand(rawRequest: string, scheme = 'https'): string {
     const line = lines[i];
     const colon = line.indexOf(':');
     if (colon === -1) continue;
-    const name = line.slice(0, colon).trim();
-    const val = line.slice(colon + 1).trim();
+    const name = stripTerminalControlChars(line.slice(0, colon).trim());
+    const val = stripTerminalControlChars(line.slice(colon + 1).trim());
+    if (!name) continue;
     if (name.toLowerCase() === 'host') {
       host = val;
     } else if (name.toLowerCase() !== 'content-length') {
@@ -205,18 +267,21 @@ export function buildCurlCommand(rawRequest: string, scheme = 'https'): string {
     }
   }
 
-  const url = target.startsWith('http://') || target.startsWith('https://')
-    ? target
-    : `${scheme || 'https'}://${host}${target}`;
+  const safeScheme = stripTerminalControlChars(scheme || 'https') || 'https';
+  const url =
+    target.startsWith('http://') || target.startsWith('https://')
+      ? target
+      : `${safeScheme}://${host}${target}`;
 
   const parts = [`curl -i -s -k -X ${shellEscape(method)}`];
   for (const h of headers) {
     parts.push(`-H ${shellEscape(h)}`);
   }
   if (body.length > 0) {
-    parts.push(`--data-binary ${shellEscape(body)}`);
+    // --data-raw prevents curl from interpreting leading '@' as a local file path.
+    parts.push(`--data-raw ${shellEscape(body)}`);
   }
-  parts.push(shellEscape(url));
+  parts.push(`-- ${shellEscape(url)}`);
   return parts.join(' \\\n  ');
 }
 
@@ -584,11 +649,11 @@ export class WTKHTTPViewer extends LitElement {
       effectiveChunked,
     );
     const wrapClass = this.wrapLines ? 'wrap' : 'nowrap';
-    const isImage = parsed.contentType.toLowerCase().startsWith('image/');
+    const mime = parsed.contentType.split(';')[0].trim().toLowerCase();
+    const isSafeRasterImage = SAFE_IMAGE_MIMES.has(mime);
     let imgDataURL = '';
-    if (isImage && effectiveBody && !parsed.contentEncoding) {
+    if (isSafeRasterImage && effectiveBody && !parsed.contentEncoding) {
       try {
-        const mime = parsed.contentType.split(';')[0].trim();
         imgDataURL = `data:${mime};base64,${btoa(effectiveBody)}`;
       } catch {
         imgDataURL = '';

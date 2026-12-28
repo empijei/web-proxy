@@ -1,5 +1,4 @@
 import { ReactiveController, ReactiveControllerHost } from 'lit';
-import { withAuthQuery } from './api-client.js';
 
 export type SSEStatus = 'idle' | 'connecting' | 'open' | 'error' | 'closed';
 
@@ -59,7 +58,7 @@ export class SSEController<ResponseT, RequestT> implements ReactiveController {
     this.err = undefined;
     this.host.requestUpdate();
 
-    this.eventSource = new EventSource(withAuthQuery(this.url));
+    this.eventSource = new EventSource(this.url);
     this.eventSource.onopen = () => {
       this.status = 'open';
       this.err = undefined;

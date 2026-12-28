@@ -314,10 +314,12 @@ func normalizeRawRequest(raw string, fixContentLength bool) []byte {
 	return buf.Bytes()
 }
 
+const maxRepeaterBodyBytes = 16 * 1024 * 1024
+
 func dumpCleanResponse(resp *http.Response) (raw string, bodyLen int64, err error) {
 	var bodyBytes []byte
 	if resp.Body != nil {
-		bodyBytes, err = io.ReadAll(resp.Body)
+		bodyBytes, err = io.ReadAll(io.LimitReader(resp.Body, maxRepeaterBodyBytes))
 		if err != nil {
 			return "", 0, fmt.Errorf("read response body: %w", err)
 		}
@@ -375,7 +377,7 @@ func (s *Service) Send(ctx context.Context, req ui.RepeaterSendRequest) (ui.Repe
 			Msg:  fmt.Sprintf("parse HTTP request: %v", err),
 		}
 	}
-	bodyBytes, err := io.ReadAll(parsed.Body)
+	bodyBytes, err := io.ReadAll(io.LimitReader(parsed.Body, maxRepeaterBodyBytes))
 	_ = parsed.Body.Close()
 	if err != nil {
 		return ui.RepeaterSendResponse{}, &srpc.WireError{

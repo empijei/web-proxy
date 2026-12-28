@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"strings"
@@ -15,6 +16,8 @@ import (
 	"github.com/empijei/web-proxy/ui"
 	"github.com/empijei/web-proxy/wapty"
 )
+
+const maxCACertBytes = 1024 * 1024
 
 func findBrowserBinary(explicit string) (string, error) {
 	if explicit != "" {
@@ -35,21 +38,28 @@ func findBrowserBinary(explicit string) (string, error) {
 	return "", errors.New("no Chrome or Chromium binary found in PATH (pass -bin /path/to/chrome)")
 }
 
-func fetchCACert(ctx context.Context, uiOrigin string) ([]byte, error) {
-	url := strings.TrimRight(uiOrigin, "/") + ui.CACertPath
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+func fetchCACert(ctx context.Context, uiOrigin string, allowInsecureRemote bool) ([]byte, error) {
+	parsed, err := url.Parse(strings.TrimSpace(uiOrigin))
+	if err != nil {
+		return nil, fmt.Errorf("parse -ui URL %q: %w", uiOrigin, err)
+	}
+	if !allowInsecureRemote && parsed.Scheme != "https" && !ui.IsLoopbackHost(parsed.Host) {
+		return nil, fmt.Errorf("refusing to fetch CA certificate over plaintext HTTP from non-loopback origin %q (use https:// or pass -allow-insecure-remote-ca)", uiOrigin)
+	}
+	target := strings.TrimRight(uiOrigin, "/") + ui.CACertPath
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return nil, err
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetch CA cert from %s: %w", url, err)
+		return nil, fmt.Errorf("fetch CA cert from %s: %w", target, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("fetch CA cert from %s: HTTP %d", url, resp.StatusCode)
+		return nil, fmt.Errorf("fetch CA cert from %s: HTTP %d", target, resp.StatusCode)
 	}
-	return io.ReadAll(resp.Body)
+	return io.ReadAll(io.LimitReader(resp.Body, maxCACertBytes))
 }
 
 func runBrowser(ctx context.Context, args []string) error {
@@ -58,11 +68,12 @@ func runBrowser(ctx context.Context, args []string) error {
 	proxyAddr := fs.String("proxy", "http://"+wapty.DefaultProxyAddr, "Wapty proxy URL")
 	binFlag := fs.String("bin", "", "explicit Chrome/Chromium binary path")
 	dryRun := fs.Bool("dry-run", false, "print the launch command without starting the browser")
+	allowInsecureRemote := fs.Bool("allow-insecure-remote-ca", false, "allow fetching CA cert over plaintext HTTP from a non-loopback -ui origin")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
-	caPEM, err := fetchCACert(ctx, *uiOrigin)
+	caPEM, err := fetchCACert(ctx, *uiOrigin, *allowInsecureRemote)
 	if err != nil {
 		return err
 	}

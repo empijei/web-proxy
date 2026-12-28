@@ -760,17 +760,18 @@ func (s *Server) toolReportFinding(ctx context.Context, args json.RawMessage) to
 	return okJSON(f)
 }
 
+func isMutatingMethod(method string) bool {
+	switch strings.ToUpper(strings.TrimSpace(method)) {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return false
+	default:
+		return true
+	}
+}
+
 func (s *Server) toolFuzzRequest(ctx context.Context, args json.RawMessage) toolCallResult {
 	if s.fuzzer == nil {
 		return errResult(errors.New("fuzzer service not configured"))
-	}
-	enforceScope := true
-	if s.agent != nil {
-		g := s.agent.Guardrails()
-		if !g.ActiveRequestsEnabled {
-			return errResult(errors.New("agent active requests are disabled in Wapty guardrails"))
-		}
-		enforceScope = g.EnforceScope
 	}
 	var in struct {
 		Scheme            string   `json:"scheme"`
@@ -787,7 +788,9 @@ func (s *Server) toolFuzzRequest(ctx context.Context, args json.RawMessage) tool
 	if err := json.Unmarshal(args, &in); err != nil {
 		return errResult(err)
 	}
-	results, err := s.fuzzer.RunSync(ctx, ui.FuzzerRunRequest{
+
+	enforceScope := true
+	fuzzReq := ui.FuzzerRunRequest{
 		Scheme:            in.Scheme,
 		Host:              in.Host,
 		Port:              in.Port,
@@ -798,8 +801,27 @@ func (s *Server) toolFuzzRequest(ctx context.Context, args json.RawMessage) tool
 		RangeEnd:          in.RangeEnd,
 		Concurrency:       in.Concurrency,
 		MaxRequestsPerSec: in.MaxRequestsPerSec,
-		EnforceScope:      enforceScope,
-	})
+	}
+	if s.agent != nil {
+		g := s.agent.Guardrails()
+		if !g.ActiveRequestsEnabled {
+			return errResult(errors.New("agent active requests are disabled in Wapty guardrails"))
+		}
+		enforceScope = g.EnforceScope
+		if g.RequireApprovalForMutating && isMutatingMethod(fuzzer.TemplateMethod(in.RawRequest)) {
+			return errResult(errors.New("fuzz_request with mutating HTTP method is blocked while RequireApprovalForMutating is enabled"))
+		}
+		payloads, err := fuzzer.ResolvePayloads(fuzzReq)
+		if err != nil {
+			return errResult(err)
+		}
+		if err := s.agent.CheckRateLimitN(len(payloads)); err != nil {
+			return errResult(err)
+		}
+	}
+	fuzzReq.EnforceScope = enforceScope
+
+	results, err := s.fuzzer.RunSync(ctx, fuzzReq)
 	if err != nil {
 		return errResult(err)
 	}
@@ -869,8 +891,14 @@ func (s *Server) toolAddRewriteRule(ctx context.Context, args json.RawMessage) t
 	if s.rewrite == nil {
 		return errResult(errors.New("rewrite engine is not enabled on this server"))
 	}
-	if s.agent != nil && !s.agent.Guardrails().ActiveRequestsEnabled {
-		return errResult(errors.New("agent active mutations are disabled by guardrails"))
+	if s.agent != nil {
+		g := s.agent.Guardrails()
+		if !g.ActiveRequestsEnabled {
+			return errResult(errors.New("agent active mutations are disabled by guardrails"))
+		}
+		if g.RequireApprovalForMutating {
+			return errResult(errors.New("add_rewrite_rule is blocked while RequireApprovalForMutating is enabled"))
+		}
 	}
 	var in struct {
 		Phase        string `json:"phase"`
@@ -937,6 +965,7 @@ func ServeStdioBridge(ctx context.Context, uiOrigin string, in io.Reader, out io
 func ServeStdioBridgeWithToken(ctx context.Context, uiOrigin, bearerToken string, in io.Reader, out io.Writer) error {
 	endpoint := strings.TrimRight(uiOrigin, "/") + ui.MCPPath
 	client := &http.Client{}
+	defer client.CloseIdleConnections()
 	scanner := bufio.NewScanner(in)
 	scanner.Buffer(make([]byte, 0, defaultMaxBodyBytes), maxStdioLineBytes)
 
@@ -966,7 +995,7 @@ func ServeStdioBridgeWithToken(ctx context.Context, uiOrigin, bearerToken string
 			}
 			continue
 		}
-		respBody, readErr := io.ReadAll(httpResp.Body)
+		respBody, readErr := io.ReadAll(io.LimitReader(httpResp.Body, maxStdioLineBytes))
 		_ = httpResp.Body.Close()
 		if readErr != nil {
 			return fmt.Errorf("read mcp response: %w", readErr)

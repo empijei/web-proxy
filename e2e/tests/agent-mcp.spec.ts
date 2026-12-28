@@ -75,7 +75,21 @@ test.describe('Wapty MVP 4 — AI Agent Integration (MCP, CLI & Findings)', () =
     await expect(historyRows.first()).toContainText('AI flagged widget endpoint');
     await expect(historyRows.first()).toHaveClass(/highlight-yellow/);
 
-    // 4. MCP replay_request executes a replay and logs live under agent:claude.
+    // 4. MCP replay_request fails closed when no Target Scope include rules exist yet.
+    const scopeBlocked = await callMCP(session.uiURL, 'replay_request', {
+      source_round_trip_id: 1,
+      body: JSON.stringify({ widget: 'blocked-no-scope' }),
+      agent_name: 'claude',
+    });
+    expect(scopeBlocked.isError).toBe(true);
+    expect(scopeBlocked.text).toContain('out of scope');
+
+    // Add 127.0.0.1 to Target Scope via CLI, then replay succeeds and logs under agent:claude.
+    execFileSync(
+      WAPTY_BIN,
+      ['scope', 'add', '-ui', session.uiURL, '-host', '127.0.0.1'],
+      { encoding: 'utf8' },
+    );
     const replay = await callMCP(session.uiURL, 'replay_request', {
       source_round_trip_id: 1,
       body: JSON.stringify({ widget: 'from-mcp-agent' }),

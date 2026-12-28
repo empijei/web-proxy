@@ -170,6 +170,54 @@ func truncateExcerpt(s string) string {
 	return s[:maxExcerptBytes] + "\n... [truncated]"
 }
 
+// markdownFence returns a CommonMark backtick fence strictly longer than any
+// contiguous backtick sequence appearing inside content, preventing fence breakout.
+func markdownFence(content string) string {
+	longest := 0
+	cur := 0
+	for i := range len(content) {
+		if content[i] == '`' {
+			cur++
+			if cur > longest {
+				longest = cur
+			}
+		} else {
+			cur = 0
+		}
+	}
+	return strings.Repeat("`", max(3, longest+1)) //nolint:mnd // CommonMark minimum fence length is 3.
+}
+
+func writeCodeBlock(b *strings.Builder, lang, content string) {
+	excerpt := truncateExcerpt(content)
+	fence := markdownFence(excerpt)
+	b.WriteString(fence)
+	b.WriteString(lang)
+	b.WriteByte('\n')
+	b.WriteString(excerpt)
+	b.WriteByte('\n')
+	b.WriteString(fence)
+	b.WriteByte('\n')
+}
+
+func sanitizeSingleLine(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch {
+		case r == '\r' || r == '\n':
+			b.WriteByte(' ')
+		case r == '`':
+			b.WriteByte('\'')
+		case r < 0x20 || r == 0x7f:
+			continue
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
 // BuildMarkdownReport generates a Markdown security assessment report from recorded Findings
 // along with raw HTTP request/response excerpts for linked evidence RoundTripIDs.
 func BuildMarkdownReport(ctx context.Context, rec *history.Recorder, col *collab.Service) (string, error) {
@@ -201,16 +249,15 @@ func BuildMarkdownReport(ctx context.Context, rec *history.Recorder, col *collab
 	}
 
 	for _, f := range snap.Findings {
-		fmt.Fprintf(&b, "### #%d [%s] %s\n\n", f.ID, strings.ToUpper(f.Severity), f.Title)
-		fmt.Fprintf(&b, "- **Status**: `%s`\n", f.Status)
-		fmt.Fprintf(&b, "- **Author**: `%s`\n", f.Author)
+		fmt.Fprintf(&b, "### #%d [%s] %s\n\n", f.ID, strings.ToUpper(sanitizeSingleLine(f.Severity)), sanitizeSingleLine(f.Title))
+		fmt.Fprintf(&b, "- **Status**: `%s`\n", sanitizeSingleLine(f.Status))
+		fmt.Fprintf(&b, "- **Author**: `%s`\n", sanitizeSingleLine(f.Author))
 		if f.Summary != "" {
 			fmt.Fprintf(&b, "\n%s\n", f.Summary)
 		}
 		if f.ReproRequest != "" {
-			b.WriteString("\n#### Reproduction Request\n\n```http\n")
-			b.WriteString(truncateExcerpt(f.ReproRequest))
-			b.WriteString("\n```\n")
+			b.WriteString("\n#### Reproduction Request\n\n")
+			writeCodeBlock(&b, "http", f.ReproRequest)
 		}
 		if rec != nil && len(f.EvidenceIDs) > 0 {
 			b.WriteString("\n#### Evidence\n\n")
@@ -220,12 +267,16 @@ func BuildMarkdownReport(ctx context.Context, rec *history.Recorder, col *collab
 					continue
 				}
 				fmt.Fprintf(&b, "##### RoundTrip #%d (`%s %s://%s%s` → `%d`)\n\n",
-					entry.Metadata.ID, entry.Metadata.Method, entry.Metadata.Scheme, entry.Metadata.Host, entry.Metadata.PathAndQuery, entry.Metadata.StatusCode)
-				b.WriteString("```http\n")
-				b.WriteString(truncateExcerpt(entry.OriginalRequest()))
-				b.WriteString("\n```\n\n```http\n")
-				b.WriteString(truncateExcerpt(entry.OriginalResponse()))
-				b.WriteString("\n```\n\n")
+					entry.Metadata.ID,
+					sanitizeSingleLine(entry.Metadata.Method),
+					sanitizeSingleLine(entry.Metadata.Scheme),
+					sanitizeSingleLine(entry.Metadata.Host),
+					sanitizeSingleLine(entry.Metadata.PathAndQuery),
+					entry.Metadata.StatusCode)
+				writeCodeBlock(&b, "http", entry.OriginalRequest())
+				b.WriteByte('\n')
+				writeCodeBlock(&b, "http", entry.OriginalResponse())
+				b.WriteByte('\n')
 			}
 		}
 		b.WriteString("\n---\n\n")

@@ -7,13 +7,13 @@ import './wtk-http-editor.js';
 import './wtk-http-viewer.js';
 
 import type { Header, RowData, RowSelectDetail } from './wtk-table.js';
-import { withAuthQuery } from './model/api-client.js';
 import {
   FUZZER_RUN_PATH,
   FuzzerResult,
   FuzzerRunRequest,
   FuzzerWordlistInfo,
   listFuzzerWordlists,
+  startFuzzerRun,
 } from './model/mvp5-api.js';
 
 const FUZZ_HEADERS: Header[] = [
@@ -239,7 +239,7 @@ export class WaptyFuzzerView extends LitElement {
     this.running = false;
   }
 
-  private _start() {
+  private async _start() {
     this._stop();
     this.errorMsg = '';
     this.results = [];
@@ -268,11 +268,22 @@ export class WaptyFuzzerView extends LitElement {
       req.RangeEnd = this.rangeEnd;
     }
 
-    const url = new URL(FUZZER_RUN_PATH, window.location.origin);
-    url.searchParams.set('srpc', JSON.stringify(req));
-
     this.running = true;
-    const es = new EventSource(withAuthQuery(url));
+    let runID: string;
+    try {
+      const started = await startFuzzerRun(req);
+      runID = started.RunID;
+    } catch (err) {
+      this.errorMsg =
+        err instanceof Error ? err.message : 'Failed to start fuzzer run';
+      this.running = false;
+      return;
+    }
+
+    const url = new URL(FUZZER_RUN_PATH, window.location.origin);
+    url.searchParams.set('srpc', JSON.stringify({ RunID: runID }));
+
+    const es = new EventSource(url);
     this.eventSource = es;
 
     es.addEventListener('val', event => {

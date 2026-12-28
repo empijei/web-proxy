@@ -1,6 +1,4 @@
-const AUTH_TOKEN_STORAGE_KEY = 'wapty-auth-token';
-
-let memoryAuthToken = '';
+const AUTH_LOGIN_PATH = '/api/auth/login';
 const authRequiredListeners = new Set<() => void>();
 
 export class HTTPError extends Error {
@@ -13,72 +11,43 @@ export class HTTPError extends Error {
   }
 }
 
-export function getAuthToken(): string {
-  if (memoryAuthToken) {
-    return memoryAuthToken;
-  }
-  if (typeof window === 'undefined') {
-    return '';
-  }
-  try {
-    return (window.sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY) || '').trim();
-  } catch {
-    return '';
-  }
-}
-
-export function setAuthToken(token: string): void {
+export async function loginWithToken(token: string): Promise<void> {
   const trimmed = token.trim();
-  memoryAuthToken = trimmed;
-  if (typeof window === 'undefined') {
-    return;
+  if (!trimmed) {
+    throw new HTTPError(400, 'Token is required');
   }
-  try {
-    if (trimmed) {
-      window.sessionStorage.setItem(AUTH_TOKEN_STORAGE_KEY, trimmed);
-    } else {
-      window.sessionStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
-    }
-  } catch {
-    // ignore storage errors
+  const resp = await fetch(AUTH_LOGIN_PATH, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: trimmed }),
+  });
+  if (!resp.ok) {
+    const body = await resp.text();
+    throw new HTTPError(
+      resp.status,
+      body.trim() || `HTTP ${resp.status} error`,
+    );
   }
 }
 
-export function initAuthTokenFromURL(): string {
+export async function initAuthTokenFromURL(): Promise<boolean> {
   if (typeof window === 'undefined') {
-    return '';
+    return false;
   }
   try {
     const url = new URL(window.location.href);
     const token = (url.searchParams.get('token') || '').trim();
-    if (token) {
-      setAuthToken(token);
-      url.searchParams.delete('token');
-      window.history.replaceState(null, '', url.toString());
-      return token;
+    if (!token) {
+      return false;
     }
+    url.searchParams.delete('token');
+    window.history.replaceState(null, '', url.toString());
+    await loginWithToken(token);
+    return true;
   } catch {
-    // ignore URL/history errors
+    return false;
   }
-  return getAuthToken();
-}
-
-export function withAuthQuery(url: URL): URL {
-  const next = new URL(url.toString());
-  const token = getAuthToken();
-  if (token) {
-    next.searchParams.set('token', token);
-  }
-  return next;
-}
-
-export function withAuthPath(path: string): string {
-  const token = getAuthToken();
-  if (!token) {
-    return path;
-  }
-  const sep = path.includes('?') ? '&' : '?';
-  return `${path}${sep}token=${encodeURIComponent(token)}`;
 }
 
 export function onAuthRequired(cb: () => void): () => void {

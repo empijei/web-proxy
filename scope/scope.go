@@ -165,6 +165,17 @@ func (cr compiledRule) matches(scheme, host, reqPath string) bool {
 // exclude rule is considered in scope. When at least one enabled include rule
 // exists, the target must match an include rule and no exclude rule.
 func (m *Manager) InScope(scheme, host, reqPath string) bool {
+	return m.evalScope(scheme, host, reqPath, false)
+}
+
+// InScopeStrict reports whether (scheme, host, reqPath) is explicitly in scope.
+// Unlike InScope, it fails closed (returns false) when no enabled include rules exist,
+// making it suitable for guarding autonomous AI agent active requests.
+func (m *Manager) InScopeStrict(scheme, host, reqPath string) bool {
+	return m.evalScope(scheme, host, reqPath, true)
+}
+
+func (m *Manager) evalScope(scheme, host, reqPath string, requireInclude bool) bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
@@ -186,7 +197,7 @@ func (m *Manager) InScope(scheme, host, reqPath string) bool {
 		}
 	}
 	if !hasInclude {
-		return true
+		return !requireInclude
 	}
 	return matchedInclude
 }

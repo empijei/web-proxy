@@ -64,13 +64,42 @@ describe('WTKHTTPViewer', () => {
     expect(pres[1].textContent).to.contain('"n": 1');
   });
 
-  it('builds a valid curl command from raw HTTP request', () => {
+  it('builds a safe curl command using --data-raw and -- separator', () => {
     const cmd = buildCurlCommand(sampleReq, 'https');
     expect(cmd).to.contain("curl -i -s -k -X 'POST'");
     expect(cmd).to.contain("-H 'Content-Type: application/json'");
     expect(cmd).to.not.contain('Content-Length');
-    expect(cmd).to.contain('--data-binary \'{"hello":"world"}\'');
-    expect(cmd).to.contain("'https://example.com/api/items?a=1'");
+    expect(cmd).to.contain('--data-raw \'{"hello":"world"}\'');
+    expect(cmd).to.not.contain('--data-binary');
+    expect(cmd).to.contain("-- 'https://example.com/api/items?a=1'");
+
+    // Leading '@' in body must use --data-raw so curl never reads local files.
+    const fileBodyReq = [
+      'POST /upload HTTP/1.1',
+      'Host: example.com',
+      '',
+      '@/etc/passwd',
+    ].join('\r\n');
+    const fileCmd = buildCurlCommand(fileBodyReq, 'https');
+    expect(fileCmd).to.contain("--data-raw '@/etc/passwd'");
+    expect(fileCmd).to.not.contain('--data-binary');
+  });
+
+  it('only renders raster image previews and blocks image/svg+xml data URIs', async () => {
+    const svgResp = [
+      'HTTP/1.1 200 OK',
+      'Content-Type: image/svg+xml',
+      '',
+      '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+    ].join('\r\n');
+    const el = await fixture<WTKHTTPViewer>(html`
+      <wtk-http-viewer
+        title="Response"
+        mode="response"
+        .original=${svgResp}
+      ></wtk-http-viewer>
+    `);
+    expect(el.shadowRoot!.querySelector('img')).to.equal(null);
   });
 
   it('passes the a11y audit', async () => {

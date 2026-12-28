@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
+	"net"
 	"net/http"
 	"regexp"
 	"strings"
@@ -87,7 +88,8 @@ func SetBaseSecurityHeaders(h http.Header) {
 }
 
 // SecurityHeaders wraps next with strict COOP, COEP, CORP, CSP, browser hardening headers,
-// and Go stdlib Cross-Origin Request Protection (Fetch metadata / Origin CSRF defense).
+// Go stdlib Cross-Origin Request Protection (Fetch metadata / Origin CSRF defense for unsafe methods),
+// and cross-site Fetch-metadata rejection on safe /api/* and /mcp requests.
 // HTML document responses from StaticHandler override Content-Security-Policy with a per-request
 // strict nonce-only + Trusted Types policy.
 func SecurityHeaders(next http.Handler) http.Handler {
@@ -95,6 +97,76 @@ func SecurityHeaders(next http.Handler) http.Handler {
 	protected := cop.Handler(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		SetBaseSecurityHeaders(w.Header())
+		if isAPIOrMCPPath(r.URL.Path) {
+			sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+			if sfs == "cross-site" || sfs == "same-site" {
+				http.Error(w, "forbidden: cross-site API request blocked", http.StatusForbidden)
+				return
+			}
+		}
 		protected.ServeHTTP(w, r)
+	})
+}
+
+func isAPIOrMCPPath(p string) bool {
+	return strings.HasPrefix(p, APIPath+"/") || p == APIPath || p == MCPPath
+}
+
+// IsLoopbackHost reports whether host (with optional port) refers to a loopback interface.
+func IsLoopbackHost(hostPort string) bool {
+	host := extractHost(hostPort)
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func extractHost(hostPort string) string {
+	trimmed := strings.TrimSpace(hostPort)
+	if trimmed == "" {
+		return ""
+	}
+	if h, _, err := net.SplitHostPort(trimmed); err == nil {
+		return strings.Trim(h, "[]")
+	}
+	return strings.Trim(trimmed, "[]")
+}
+
+// HostGuard defends against DNS rebinding by rejecting requests whose Host header
+// does not match the bound listener address, loopback hosts, or an explicit allowlist.
+func HostGuard(boundAddr string, extraAllowedHosts []string, next http.Handler) http.Handler {
+	boundHost := strings.ToLower(extractHost(boundAddr))
+	isWildcard := boundHost == "" || boundHost == "0.0.0.0" || boundHost == "::"
+	allowed := map[string]struct{}{
+		"127.0.0.1": {},
+		"localhost": {},
+		"::1":       {},
+	}
+	if boundHost != "" && !isWildcard {
+		allowed[boundHost] = struct{}{}
+	}
+	for _, h := range extraAllowedHosts {
+		if norm := strings.ToLower(extractHost(h)); norm != "" {
+			allowed[norm] = struct{}{}
+		}
+	}
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		SetBaseSecurityHeaders(w.Header())
+		reqHost := strings.ToLower(extractHost(r.Host))
+		if reqHost == "" {
+			http.Error(w, "forbidden: missing Host header", http.StatusForbidden)
+			return
+		}
+		if _, ok := allowed[reqHost]; ok {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if isWildcard && net.ParseIP(reqHost) != nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+		http.Error(w, "forbidden: untrusted Host header", http.StatusForbidden)
 	})
 }

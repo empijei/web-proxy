@@ -18,7 +18,9 @@ const (
 
 	// FuzzerPath is the root path for lightweight fuzzing endpoints.
 	FuzzerPath = APIPath + "/fuzzer"
-	// FuzzerRunPath streams live fuzzing results over SSE.
+	// FuzzerStartPath starts a fuzzing run via POST and returns an opaque run ID.
+	FuzzerStartPath = FuzzerPath + "/start"
+	// FuzzerRunPath streams live fuzzing results over SSE for a POST-created run ID.
 	FuzzerRunPath = FuzzerPath + "/run"
 	// FuzzerWordlistsPath lists built-in wordlists.
 	FuzzerWordlistsPath = FuzzerPath + "/wordlists"
@@ -60,8 +62,14 @@ var RewriteDeleteEP = srpc.NewEndpointJSON[RewriteDeleteResponse, RewriteDeleteR
 	RewriteDeletePath,
 )
 
-// FuzzerRunEP streams live fuzzing results over SSE for a parameterized request template.
-var FuzzerRunEP = srpc.NewEndpointSeq[FuzzerResult, FuzzerRunRequest](
+// FuzzerStartEP creates a CSRF-protected fuzzing run via POST and returns a single-use run ID.
+var FuzzerStartEP = srpc.NewEndpointJSON[FuzzerStartResponse, FuzzerRunRequest](
+	http.MethodPost,
+	FuzzerStartPath,
+)
+
+// FuzzerRunEP streams live fuzzing results over SSE for a run previously created by FuzzerStartEP.
+var FuzzerRunEP = srpc.NewEndpointSeq[FuzzerResult, FuzzerStreamRequest](
 	FuzzerRunPath,
 )
 
@@ -145,6 +153,16 @@ type (
 		MaxRequestsPerSec int
 		FollowRedirects   bool
 		EnforceScope      bool
+	}
+
+	// FuzzerStartResponse returns the opaque single-use run ID for streaming fuzz results.
+	FuzzerStartResponse struct {
+		RunID string
+	}
+
+	// FuzzerStreamRequest identifies a fuzzing run created by FuzzerStartEP.
+	FuzzerStreamRequest struct {
+		RunID string
 	}
 
 	// FuzzerResult reports the outcome for a single fuzz payload.

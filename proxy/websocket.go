@@ -3,6 +3,7 @@ package proxy
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net"
@@ -41,17 +42,38 @@ func (p *Proxy) handleWebSocketProxy(w http.ResponseWriter, r *http.Request) {
 	if targetAddr == "" {
 		targetAddr = r.URL.Host
 	}
+	useTLS := strings.EqualFold(r.URL.Scheme, "https") || strings.EqualFold(r.URL.Scheme, "wss")
 	if !strings.Contains(targetAddr, ":") {
-		if r.URL.Scheme == "https" || r.URL.Scheme == "wss" {
+		if useTLS {
 			targetAddr += ":443"
 		} else {
 			targetAddr += ":80"
 		}
 	}
+	if p.isBlockedTarget(targetAddr) {
+		http.Error(w, "forbidden: proxying WebSocket to Wapty's own control plane is blocked", http.StatusForbidden)
+		return
+	}
 
 	var d net.Dialer
 	d.Timeout = 10 * time.Second //nolint:mnd // Standard upstream dial timeout.
-	upConn, err := d.DialContext(r.Context(), "tcp", targetAddr)
+	var (
+		upConn net.Conn
+		err    error
+	)
+	if useTLS {
+		serverName, _ := splitHostPortProxy(targetAddr)
+		tlsDialer := &tls.Dialer{
+			NetDialer: &d,
+			Config: &tls.Config{
+				ServerName:         serverName,
+				InsecureSkipVerify: true, //nolint:gosec // Pentesting proxy supports self-signed targets.
+			},
+		}
+		upConn, err = tlsDialer.DialContext(r.Context(), "tcp", targetAddr)
+	} else {
+		upConn, err = d.DialContext(r.Context(), "tcp", targetAddr)
+	}
 	if err != nil {
 		http.Error(w, fmt.Sprintf("dial websocket upstream %s: %v", targetAddr, err), http.StatusBadGateway)
 		return

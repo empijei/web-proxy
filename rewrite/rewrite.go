@@ -263,12 +263,23 @@ func (e *Engine) MiddleWare() (proxy.RequestInterceptorMiddleWare, proxy.Respons
 	return e.onReq, e.onResp
 }
 
+const maxRewriteBodyBytes = 16 * 1024 * 1024
+
+type stitchedReadCloser struct {
+	io.Reader
+	io.Closer
+}
+
 func rewriteBodyStream(body io.ReadCloser, rules []compiledRule) (newBody io.ReadCloser, newLen int64, changed bool) {
-	rawBytes, err := io.ReadAll(body)
-	_ = body.Close()
+	rawBytes, err := io.ReadAll(io.LimitReader(body, maxRewriteBodyBytes+1))
 	if err != nil {
-		return io.NopCloser(bytes.NewReader(rawBytes)), int64(len(rawBytes)), false
+		return stitchedReadCloser{Reader: io.MultiReader(bytes.NewReader(rawBytes), body), Closer: body}, -1, false
 	}
+	if int64(len(rawBytes)) > maxRewriteBodyBytes {
+		// Stream exceeds rewrite buffer cap; pass through unmodified without OOM.
+		return stitchedReadCloser{Reader: io.MultiReader(bytes.NewReader(rawBytes), body), Closer: body}, -1, false
+	}
+	_ = body.Close()
 	text := string(rawBytes)
 	for _, cr := range rules {
 		if updated, ok := applyBodyRule(text, cr); ok {

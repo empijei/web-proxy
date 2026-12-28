@@ -5,7 +5,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -29,8 +31,14 @@ const (
 	defaultConcurrency = 5
 	maxConcurrency     = 20
 	defaultMaxRPS      = 20
+	maxAllowedRPS      = 200
 	maxPayloadsPerRun  = 500
+	maxFuzzBodyBytes   = 16 * 1024 * 1024
+	maxRedirectHops    = 10
 	defaultReqTimeout  = 10 * time.Second
+	pendingRunTTL      = 2 * time.Minute
+	maxPendingRuns     = 64
+	runIDByteLen       = 16
 )
 
 var markerRegex = regexp.MustCompile(`§[^§]*§`)
@@ -53,14 +61,87 @@ var builtinWordlists = map[string][]string{
 	},
 }
 
+type pendingRun struct {
+	req       ui.FuzzerRunRequest
+	createdAt time.Time
+}
+
 // Service runs parameterized fuzzing sweeps with concurrency, rate limits, and scope enforcement.
 type Service struct {
 	scope *scope.Manager
+
+	mu                 sync.Mutex
+	blockedAuthorities []string
+	pending            map[string]pendingRun
 }
 
 // NewService constructs a fuzzer Service optionally guarded by a scope Manager.
 func NewService(sm *scope.Manager) *Service {
-	return &Service{scope: sm}
+	return &Service{
+		scope:   sm,
+		pending: make(map[string]pendingRun),
+	}
+}
+
+// SetBlockedAuthorities configures host:port listeners (e.g. Wapty's own UI/proxy) that
+// the fuzzer refuses to target.
+func (s *Service) SetBlockedAuthorities(addrs ...string) {
+	s.mu.Lock()
+	s.blockedAuthorities = append([]string(nil), addrs...)
+	s.mu.Unlock()
+}
+
+func (s *Service) isBlockedAuthority(authority string) bool {
+	s.mu.Lock()
+	blocked := append([]string(nil), s.blockedAuthorities...)
+	s.mu.Unlock()
+	if len(blocked) == 0 || strings.TrimSpace(authority) == "" {
+		return false
+	}
+	targetHost, targetPort := splitHostPortLoose(authority)
+	targetLoopback := isLoopbackOrWildcard(targetHost)
+	for _, b := range blocked {
+		bh, bp := splitHostPortLoose(b)
+		if bp != "" && targetPort != "" && bp != targetPort {
+			continue
+		}
+		if strings.EqualFold(targetHost, bh) {
+			return true
+		}
+		if targetLoopback && isLoopbackOrWildcard(bh) && bp == targetPort {
+			return true
+		}
+	}
+	return false
+}
+
+func splitHostPortLoose(addr string) (host, port string) {
+	trimmed := strings.TrimSpace(addr)
+	if h, p, err := net.SplitHostPort(trimmed); err == nil {
+		return strings.Trim(h, "[]"), p
+	}
+	return strings.Trim(trimmed, "[]"), ""
+}
+
+func isLoopbackOrWildcard(host string) bool {
+	if strings.EqualFold(host, "localhost") || host == "0.0.0.0" || host == "::" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && (ip.IsLoopback() || ip.IsUnspecified())
+}
+
+// ResolvePayloads resolves the payload list for req (capped at maxPayloadsPerRun).
+func ResolvePayloads(req ui.FuzzerRunRequest) ([]string, error) {
+	return resolvePayloads(req)
+}
+
+// TemplateMethod extracts the HTTP method from a raw request template.
+func TemplateMethod(raw string) string {
+	firstLine, _, _ := strings.Cut(strings.TrimSpace(raw), "\n")
+	firstLine = strings.TrimRight(firstLine, "\r")
+	method, _, _ := strings.Cut(firstLine, " ")
+	return strings.ToUpper(strings.TrimSpace(method))
 }
 
 // Wordlists returns metadata for all built-in wordlists.
@@ -146,16 +227,23 @@ func normalizeRawRequest(raw string) []byte {
 	return buf.Bytes()
 }
 
-func executeOne(ctx context.Context, client *http.Client, scheme, authority, rendered string) ui.FuzzerResult {
+func (s *Service) executeOne(ctx context.Context, client *http.Client, scheme, authority, rendered string, enforceScope bool) ui.FuzzerResult {
 	normalized := normalizeRawRequest(rendered)
 	parsed, err := http.ReadRequest(bufio.NewReader(bytes.NewReader(normalized)))
 	if err != nil {
 		return ui.FuzzerResult{Error: fmt.Sprintf("parse request: %v", err)}
 	}
-	bodyBytes, err := io.ReadAll(parsed.Body)
+	bodyBytes, err := io.ReadAll(io.LimitReader(parsed.Body, maxFuzzBodyBytes))
 	_ = parsed.Body.Close()
 	if err != nil {
 		return ui.FuzzerResult{Error: fmt.Sprintf("read body: %v", err)}
+	}
+
+	if s.isBlockedAuthority(authority) {
+		return ui.FuzzerResult{Error: fmt.Sprintf("fuzz target %s://%s matches Wapty's own control plane and is blocked", scheme, authority)}
+	}
+	if enforceScope && s.scope != nil && !s.scope.InScopeStrict(scheme, authority, parsed.URL.Path) {
+		return ui.FuzzerResult{Error: fmt.Sprintf("fuzz target %s://%s%s is out of scope", scheme, authority, parsed.URL.Path)}
 	}
 
 	parsed.URL.Scheme = scheme
@@ -184,7 +272,7 @@ func executeOne(ctx context.Context, client *http.Client, scheme, authority, ren
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxFuzzBodyBytes))
 	if err != nil {
 		return ui.FuzzerResult{StatusCode: resp.StatusCode, DurationMS: durMS, Error: err.Error()}
 	}
@@ -232,10 +320,24 @@ func (s *Service) prepareRun(req ui.FuzzerRunRequest) (scheme, authority string,
 		authority = net.JoinHostPort(host, strconv.Itoa(req.Port))
 	}
 
-	if req.EnforceScope && s.scope != nil && !s.scope.InScope(scheme, authority, "/") {
+	if s.isBlockedAuthority(authority) {
 		return "", "", nil, 0, 0, &srpc.WireError{
 			Code: http.StatusForbidden,
-			Msg:  fmt.Sprintf("fuzz target %s://%s is out of scope", scheme, authority),
+			Msg:  fmt.Sprintf("fuzz target %s://%s matches Wapty's own control plane and is blocked", scheme, authority),
+		}
+	}
+
+	samplePath := "/"
+	if sampleReq, parseErr := http.ReadRequest(bufio.NewReader(bytes.NewReader(normalizeRawRequest(req.RawRequest)))); parseErr == nil {
+		_ = sampleReq.Body.Close()
+		if sampleReq.URL != nil && sampleReq.URL.Path != "" {
+			samplePath = sampleReq.URL.Path
+		}
+	}
+	if req.EnforceScope && s.scope != nil && !s.scope.InScopeStrict(scheme, authority, samplePath) {
+		return "", "", nil, 0, 0, &srpc.WireError{
+			Code: http.StatusForbidden,
+			Msg:  fmt.Sprintf("fuzz target %s://%s%s is out of scope", scheme, authority, samplePath),
 		}
 	}
 
@@ -258,7 +360,10 @@ func (s *Service) prepareRun(req ui.FuzzerRunRequest) (scheme, authority string,
 	if rps <= 0 {
 		rps = defaultMaxRPS
 	}
-	interval = time.Second / time.Duration(rps)
+	if rps > maxAllowedRPS {
+		rps = maxAllowedRPS
+	}
+	interval = max(time.Second/time.Duration(rps), time.Millisecond)
 	return scheme, authority, payloads, concurrency, interval, nil
 }
 
@@ -330,6 +435,19 @@ func (s *Service) Run(ctx context.Context, req ui.FuzzerRunRequest) (<-chan ui.F
 		client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		}
+	} else {
+		client.CheckRedirect = func(nextReq *http.Request, via []*http.Request) error {
+			if len(via) >= maxRedirectHops {
+				return errors.New("stopped after 10 redirects")
+			}
+			if s.isBlockedAuthority(nextReq.URL.Host) {
+				return fmt.Errorf("redirect target %s matches Wapty's own control plane and is blocked", nextReq.URL.Host)
+			}
+			if req.EnforceScope && s.scope != nil && !s.scope.InScopeStrict(nextReq.URL.Scheme, nextReq.URL.Host, nextReq.URL.Path) {
+				return fmt.Errorf("redirect target %s is out of scope", nextReq.URL.String())
+			}
+			return nil
+		}
 	}
 
 	out := make(chan ui.FuzzerResult, concurrency)
@@ -346,7 +464,7 @@ func (s *Service) Run(ctx context.Context, req ui.FuzzerRunRequest) (<-chan ui.F
 					rendered := markerRegex.ReplaceAllStringFunc(req.RawRequest, func(_ string) string {
 						return j.payload
 					})
-					res := executeOne(ctx, client, scheme, authority, rendered)
+					res := s.executeOne(ctx, client, scheme, authority, rendered, req.EnforceScope)
 					res.Index = j.index + 1
 					res.Total = len(payloads)
 					res.Payload = j.payload
@@ -383,14 +501,78 @@ func (s *Service) RunSync(ctx context.Context, req ui.FuzzerRunRequest) ([]ui.Fu
 	return results, nil
 }
 
+// Start validates req and stores it under a single-use opaque RunID for streaming via FuzzerRunEP.
+func (s *Service) Start(req ui.FuzzerRunRequest) (string, error) {
+	if _, _, _, _, _, err := s.prepareRun(req); err != nil {
+		return "", err
+	}
+	var raw [runIDByteLen]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", fmt.Errorf("generate fuzz run ID: %w", err)
+	}
+	id := hex.EncodeToString(raw[:])
+
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, v := range s.pending {
+		if now.Sub(v.createdAt) > pendingRunTTL {
+			delete(s.pending, k)
+		}
+	}
+	if len(s.pending) >= maxPendingRuns {
+		return "", &srpc.WireError{
+			Code: http.StatusTooManyRequests,
+			Msg:  "too many pending fuzzer runs",
+		}
+	}
+	s.pending[id] = pendingRun{req: req, createdAt: now}
+	return id, nil
+}
+
+func (s *Service) consumeRun(id string) (ui.FuzzerRunRequest, error) {
+	trimmed := strings.TrimSpace(id)
+	if trimmed == "" {
+		return ui.FuzzerRunRequest{}, &srpc.WireError{
+			Code: http.StatusBadRequest,
+			Msg:  "run_id is required (start fuzz run via POST /api/fuzzer/start)",
+		}
+	}
+	s.mu.Lock()
+	p, ok := s.pending[trimmed]
+	if ok {
+		delete(s.pending, trimmed)
+	}
+	s.mu.Unlock()
+	if !ok || time.Since(p.createdAt) > pendingRunTTL {
+		return ui.FuzzerRunRequest{}, &srpc.WireError{
+			Code: http.StatusNotFound,
+			Msg:  "unknown or expired fuzzer run_id",
+		}
+	}
+	return p.req, nil
+}
+
 // RegisterAPI registers all Fuzzer sRPC endpoints on mux.
 func (s *Service) RegisterAPI(mux srpc.Mux) {
 	ui.FuzzerWordlistsEP.Register(mux, func(_ context.Context, _ ui.FuzzerWordlistsRequest) (ui.FuzzerWordlistsResponse, error) {
 		return ui.FuzzerWordlistsResponse{Wordlists: s.Wordlists()}, nil
 	})
 
-	ui.FuzzerRunEP.Register(mux, func(ctx context.Context, req ui.FuzzerRunRequest) (iter.Seq2[ui.FuzzerResult, error], error) {
-		ch, err := s.Run(ctx, req)
+	ui.FuzzerStartEP.Register(mux, func(_ context.Context, req ui.FuzzerRunRequest) (ui.FuzzerStartResponse, error) {
+		id, err := s.Start(req)
+		if err != nil {
+			return ui.FuzzerStartResponse{}, err
+		}
+		return ui.FuzzerStartResponse{RunID: id}, nil
+	})
+
+	ui.FuzzerRunEP.Register(mux, func(ctx context.Context, req ui.FuzzerStreamRequest) (iter.Seq2[ui.FuzzerResult, error], error) {
+		runReq, err := s.consumeRun(req.RunID)
+		if err != nil {
+			return nil, err
+		}
+		ch, err := s.Run(ctx, runReq)
 		if err != nil {
 			return nil, err
 		}

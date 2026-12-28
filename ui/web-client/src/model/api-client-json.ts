@@ -1,8 +1,4 @@
-import {
-  HTTPError,
-  getAuthToken,
-  notifyAuthRequired,
-} from './api-client.js';
+import { HTTPError, notifyAuthRequired } from './api-client.js';
 
 export { HTTPError };
 
@@ -26,25 +22,20 @@ export function RemoteJSONEndpoint<ResponseT, RequestT>(
     const params = typeof req !== 'undefined' ? JSON.stringify(req) : '';
     let response: Response;
     const url = new URL(path, origin || window.location.origin);
-    const headers: Record<string, string> = {};
-    const token = getAuthToken();
-    if (token) {
-      headers.Authorization = `Bearer ${token}`;
-    }
 
     if (stateChanging) {
-      headers['Content-Type'] = 'application/json';
       response = await fetch(url, {
         method,
         body: params,
-        headers,
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
         signal: sig,
       });
     } else {
       url.searchParams.set('srpc', params);
       response = await fetch(url, {
         method,
-        headers,
+        credentials: 'same-origin',
         signal: sig,
       });
     }

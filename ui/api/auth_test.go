@@ -3,6 +3,7 @@ package api_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/empijei/tst"
@@ -38,6 +39,11 @@ func TestWithAuthMiddleware(t *testing.T) {
 	_ = rMCP.Body.Close()
 	a.Is(http.StatusUnauthorized, rMCP.StatusCode)
 
+	// Query-string ?token= must be rejected to avoid secret leakage in URLs/logs/history.
+	rQuery := a.Do(http.Get(srv.URL + ui.SessionInfoPath + "?token=super-secret-token"))
+	_ = rQuery.Body.Close()
+	a.Is(http.StatusUnauthorized, rQuery.StatusCode)
+
 	// Valid Bearer header succeeds.
 	req := a.Do(http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+ui.SessionInfoPath, nil))
 	req.Header.Set("Authorization", "Bearer super-secret-token")
@@ -45,8 +51,19 @@ func TestWithAuthMiddleware(t *testing.T) {
 	_ = rAuth.Body.Close()
 	a.Is(http.StatusOK, rAuth.StatusCode)
 
-	// Valid query ?token= succeeds (for EventSource SSE / download links).
-	rQuery := a.Do(http.Get(srv.URL + ui.SessionInfoPath + "?token=super-secret-token"))
-	_ = rQuery.Body.Close()
-	a.Is(http.StatusOK, rQuery.StatusCode)
+	// POST /api/auth/login exchanges bearer token for an HttpOnly SameSite=Strict session cookie.
+	rLogin := a.Do(http.Post(srv.URL+api.AuthLoginPath, "application/json", strings.NewReader(`{"token":"super-secret-token"}`)))
+	_ = rLogin.Body.Close()
+	a.Is(http.StatusOK, rLogin.StatusCode)
+	cookies := rLogin.Cookies()
+	a.Is(1, len(cookies))
+	a.Is(true, cookies[0].HttpOnly)
+	a.Is(http.SameSiteStrictMode, cookies[0].SameSite)
+
+	// Cookie authenticates subsequent API requests without Bearer header or query token.
+	reqCookie := a.Do(http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+ui.SessionInfoPath, nil))
+	reqCookie.AddCookie(cookies[0])
+	rCookie := a.Do(http.DefaultClient.Do(reqCookie))
+	_ = rCookie.Body.Close()
+	a.Is(http.StatusOK, rCookie.StatusCode)
 }
