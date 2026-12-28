@@ -1,5 +1,6 @@
 import { LitElement, html, css } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
+import { smartDecodeSelection } from './wapty-decoder-view.js';
 
 interface ParsedHTTP {
   head: string;
@@ -153,6 +154,9 @@ export class WTKHTTPViewer extends LitElement {
 
   @state() private copiedLabel = '';
 
+  @state() private selectionDecoded: { format: string; decoded: string } | null =
+    null;
+
   static styles = css`
     :host {
       display: flex;
@@ -257,6 +261,23 @@ export class WTKHTTPViewer extends LitElement {
       font-size: 13px;
       padding: 16px;
     }
+    .decode-bar {
+      padding: 6px 10px;
+      background: #fff8e1;
+      border-top: 1px solid #ffe082;
+      font-size: 12px;
+      color: #102a43;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      max-height: 110px;
+      overflow: auto;
+    }
+    .decode-bar pre {
+      flex: 1;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
   `;
 
   willUpdate(changedProperties: Map<string, unknown>) {
@@ -286,6 +307,11 @@ export class WTKHTTPViewer extends LitElement {
       this.copiedLabel = '';
     }
   }
+
+  private _onSelection = () => {
+    const sel = window.getSelection()?.toString() ?? '';
+    this.selectionDecoded = smartDecodeSelection(sel);
+  };
 
   render() {
     const raw = this._activeContent;
@@ -369,7 +395,7 @@ export class WTKHTTPViewer extends LitElement {
             : ''}
         </div>
       </div>
-      <div class="content">
+      <div class="content" @mouseup=${this._onSelection}>
         ${this.loading
           ? html`<div class="empty">Loading...</div>`
           : !raw
@@ -398,6 +424,22 @@ ${formatBody(parsed.body, parsed.contentType, parsed.chunked)}</pre
                     : ''}
                 `}
       </div>
+      ${this.selectionDecoded
+        ? html`
+            <div class="decode-bar">
+              <strong>Decoded (${this.selectionDecoded.format}):</strong>
+              <pre>${this.selectionDecoded.decoded}</pre>
+              <button
+                type="button"
+                @click=${() => {
+                  this.selectionDecoded = null;
+                }}
+              >
+                ×
+              </button>
+            </div>
+          `
+        : ''}
     `;
   }
 }

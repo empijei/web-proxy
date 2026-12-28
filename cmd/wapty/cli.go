@@ -6,6 +6,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -19,7 +21,7 @@ const defaultUIOrigin = "http://" + wapty.DefaultUIAddr
 
 func isSubcommand(arg string) bool {
 	switch arg {
-	case "mcp", "history", "sitemap", "replay", "findings", "scope":
+	case "mcp", "history", "sitemap", "replay", "findings", "scope", "export":
 		return true
 	default:
 		return false
@@ -40,6 +42,8 @@ func runCLI(ctx context.Context, cmd string, args []string) error {
 		return runFindings(ctx, args)
 	case "scope":
 		return runScope(ctx, args)
+	case "export":
+		return runExport(ctx, args)
 	default:
 		return fmt.Errorf("unknown subcommand %q", cmd)
 	}
@@ -351,4 +355,40 @@ func runScope(ctx context.Context, args []string) error {
 	default:
 		return fmt.Errorf("unknown scope subcommand %q (want list or add)", sub)
 	}
+}
+
+func runExport(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: wapty export <har|report> [-ui http://127.0.0.1:8080]")
+	}
+	sub := args[0]
+	fs := flag.NewFlagSet("export "+sub, flag.ContinueOnError)
+	uiOrigin := fs.String("ui", defaultUIOrigin, "Wapty UI/API origin")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	var path string
+	switch sub {
+	case "har":
+		path = ui.ExportHARPath
+	case "report":
+		path = ui.ExportReportPath
+	default:
+		return fmt.Errorf("unknown export format %q (want har or report)", sub)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(*uiOrigin, "/")+path, nil) //nolint:gosec // Operator-configured Wapty UI origin.
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req) //nolint:gosec // Operator-configured Wapty UI origin.
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("export failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(b)))
+	}
+	_, err = io.Copy(os.Stdout, resp.Body)
+	return err
 }

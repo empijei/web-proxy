@@ -13,6 +13,7 @@ import (
 	"github.com/empijei/tst"
 	"github.com/empijei/web-proxy/agent"
 	"github.com/empijei/web-proxy/collab"
+	"github.com/empijei/web-proxy/fuzzer"
 	"github.com/empijei/web-proxy/history"
 	"github.com/empijei/web-proxy/intercept"
 	"github.com/empijei/web-proxy/mcp"
@@ -93,7 +94,9 @@ func TestMCPToolsGuardrailsAndStdioBridge(t *testing.T) {
 
 	rep := a.Do(repeater.NewService(ctx, db, rec, allocID))
 	ag := agent.NewService(rec, sm, ie, allocID)
+	fz := fuzzer.NewService(sm)
 	mcpSrv := mcp.NewServer(rec, sm, rep, col, ag)
+	mcpSrv.SetFuzzer(fz)
 
 	target := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
@@ -229,7 +232,18 @@ func TestMCPToolsGuardrailsAndStdioBridge(t *testing.T) {
 	a.Is(false, listFind.IsError)
 	a.Is(true, strings.Contains(listFind.Content[0].Text, "Potential IDOR"))
 
-	// 8. Stdio bridge forwards JSON-RPC lines cleanly to /mcp.
+	// 8. fuzz_request MCP tool runs bounded fuzz sweep with guardrails.
+	fuzzRes := callTool(t, mcpURL, "fuzz_request", map[string]any{
+		"scheme":               "https",
+		"host":                 strings.TrimPrefix(remote, "https://"),
+		"raw_request":          "GET /api/§item§ HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+		"payloads":             []string{"one", "two"},
+		"max_requests_per_sec": 100,
+	})
+	a.Is(false, fuzzRes.IsError)
+	a.Is(true, strings.Contains(fuzzRes.Content[0].Text, `"total": 2`))
+
+	// 9. Stdio bridge forwards JSON-RPC lines cleanly to /mcp.
 	stdioIn := strings.NewReader(`{"jsonrpc":"2.0","id":99,"method":"ping"}` + "\n")
 	var stdioOut bytes.Buffer
 	a.No(mcp.ServeStdioBridge(ctx, apiSrv.URL, stdioIn, &stdioOut))

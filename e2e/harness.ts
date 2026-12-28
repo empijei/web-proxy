@@ -55,12 +55,12 @@ export class WaptySession {
   public readonly dataDir: string;
   public proxyPort = 0;
   public uiPort = 0;
+  public targetPort = 0;
   public uiURL = '';
   public caCertPEM = '';
 
   private proc?: ChildProcess;
   private targetServer?: http.Server;
-  private targetPort = 0;
   private stderrBuf = '';
 
   private constructor(dataDir: string) {

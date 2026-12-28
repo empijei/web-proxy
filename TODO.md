@@ -119,15 +119,15 @@ Incremental, workable MVPs to evolve **Wapty** into a minimal Burp Suite replace
 **Outcome**: Cover the remaining daily-driver Burp workflows while staying lean.
 
 ### Site Map & Utilities
-- [ ] **Target → Site Map**: derive a host/path tree from SQLite history (`sqlc` aggregation query + `srpc` endpoint) with one-click "Add to Scope" / "Exclude from Scope".
-- [ ] **Match & Replace** (`proxy` middleware + SQLite + `srpc`): ordered regex/literal rewrite rules on request/response headers and bodies (e.g., auto-inject auth tokens, strip security headers during testing).
-- [ ] **Decoder / Inspector** (client-side Lit component): Base64, URL, HTML, Hex, Gzip, and JWT inspection, plus quick decode popover on text selection inside `wtk-http-viewer`.
+- [x] **Target → Site Map**: derive a host/path tree from SQLite history (`sqlc` aggregation query + `srpc` endpoint) with one-click "Add to Scope" / "Exclude from Scope".
+- [x] **Match & Replace** (`proxy` middleware + SQLite + `srpc`): ordered regex/literal rewrite rules on request/response headers and bodies (e.g., auto-inject auth tokens, strip security headers during testing).
+- [x] **Decoder / Inspector** (client-side Lit component): Base64, URL, HTML, Hex, Gzip, and JWT inspection, plus quick decode popover on text selection inside `wtk-http-viewer`.
 
 ### Lightweight Fuzzer (Intruder Replacement)
-- [ ] Backend fuzzer runner with placeholder markers (`§payload§`), built-in wordlists/number ranges, concurrency & rate-limit caps, and `srpc` SSE progress stream reporting status, response length, timing, and diff highlights.
-- [ ] Expose `fuzz_request` MCP tool (scope-locked and rate-limited) so AI agents can run structured boundary/wordlist tests in one call instead of serial single-request loops.
-- [ ] Frontend **Fuzzer** tab (`wtk-http-editor` with marker highlights + live results `wtk-table`).
+- [x] Backend fuzzer runner with placeholder markers (`§payload§`), built-in wordlists/number ranges, concurrency & rate-limit caps, and `srpc` SSE progress stream reporting status, response length, timing, and diff highlights.
+- [x] Expose `fuzz_request` MCP tool (scope-locked and rate-limited) so AI agents can run structured boundary/wordlist tests in one call instead of serial single-request loops.
+- [x] Frontend **Fuzzer** tab (`wtk-http-editor` with marker highlights + live results `wtk-table`).
 
 ### Session & Export
-- [ ] Project switching / new session DB (`*.wapty.db`) management.
-- [ ] Export history to HAR and export Findings to a Markdown report (including raw HTTP request/response excerpts).
+- [x] Project switching / new session DB (`*.wapty.db`) management.
+- [x] Export history to HAR and export Findings to a Markdown report (including raw HTTP request/response excerpts).

@@ -8,11 +8,14 @@ import (
 	"github.com/empijei/srpc"
 	"github.com/empijei/web-proxy/agent"
 	"github.com/empijei/web-proxy/collab"
+	"github.com/empijei/web-proxy/export"
+	"github.com/empijei/web-proxy/fuzzer"
 	"github.com/empijei/web-proxy/history"
 	"github.com/empijei/web-proxy/intercept"
 	l "github.com/empijei/web-proxy/log"
 	"github.com/empijei/web-proxy/mcp"
 	"github.com/empijei/web-proxy/repeater"
+	"github.com/empijei/web-proxy/rewrite"
 	"github.com/empijei/web-proxy/scope"
 	"github.com/empijei/web-proxy/ui"
 )
@@ -23,14 +26,22 @@ type Services struct {
 	Scope     *scope.Manager
 	Intercept *intercept.Engine
 	Repeater  *repeater.Service
+	Rewrite   *rewrite.Engine
+	Fuzzer    *fuzzer.Service
 	Collab    *collab.Service
 	Agent     *agent.Service
 	MCP       *mcp.Server
+	Session   func() ui.SessionInfoResponse
 	CACertPEM []byte
 }
 
-// Setup registers all configured sRPC API, MCP, and CA download endpoints on mux.
+// Setup registers all configured sRPC API, MCP, export, and CA download endpoints on mux.
 func Setup(ctx context.Context, mux srpc.Mux, svc Services) {
+	registerCoreServices(ctx, mux, svc)
+	registerExportAndDownload(mux, svc)
+}
+
+func registerCoreServices(ctx context.Context, mux srpc.Mux, svc Services) {
 	if svc.History != nil {
 		svc.History.RegisterAPI(ctx, mux)
 	}
@@ -43,6 +54,12 @@ func Setup(ctx context.Context, mux srpc.Mux, svc Services) {
 	if svc.Repeater != nil {
 		svc.Repeater.RegisterAPI(mux)
 	}
+	if svc.Rewrite != nil {
+		svc.Rewrite.RegisterAPI(mux)
+	}
+	if svc.Fuzzer != nil {
+		svc.Fuzzer.RegisterAPI(mux)
+	}
 	if svc.Collab != nil {
 		svc.Collab.RegisterAPI(mux)
 	}
@@ -52,6 +69,42 @@ func Setup(ctx context.Context, mux srpc.Mux, svc Services) {
 	if svc.MCP != nil {
 		h := svc.MCP.Handler()
 		mux.HandleFunc(ui.MCPPath, h.ServeHTTP)
+	}
+	if svc.Session != nil {
+		ui.SessionInfoEP.Register(mux, func(_ context.Context, _ ui.SessionInfoRequest) (ui.SessionInfoResponse, error) {
+			return svc.Session(), nil
+		})
+	}
+}
+
+func registerExportAndDownload(mux srpc.Mux, svc Services) {
+	if svc.History != nil {
+		mux.HandleFunc("GET "+ui.ExportHARPath, func(w http.ResponseWriter, r *http.Request) {
+			data, err := export.BuildHAR(r.Context(), svc.History)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.Header().Set("Content-Disposition", `attachment; filename="wapty-history.har"`)
+			if _, err := w.Write(data); err != nil {
+				l.Errorf("Write HAR export: %v", err)
+			}
+		})
+	}
+	if svc.Collab != nil {
+		mux.HandleFunc("GET "+ui.ExportReportPath, func(w http.ResponseWriter, r *http.Request) {
+			md, err := export.BuildMarkdownReport(r.Context(), svc.History, svc.Collab)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+			w.Header().Set("Content-Disposition", `attachment; filename="wapty-report.md"`)
+			if _, err := w.Write([]byte(md)); err != nil {
+				l.Errorf("Write Markdown report export: %v", err)
+			}
+		})
 	}
 	if len(svc.CACertPEM) > 0 {
 		mux.HandleFunc("GET "+ui.CACertPath, func(w http.ResponseWriter, _ *http.Request) {

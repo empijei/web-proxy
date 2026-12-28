@@ -32,3 +32,11 @@ sql:
         package: "collabdb"
         out: "collab/internal/collabdb"
         emit_empty_slices: true
+  - engine: "sqlite"
+    queries: "rewrite/internal/rewritedb/queries.sql"
+    schema: "rewrite/internal/rewritedb/schema.sql"
+    gen:
+      go:
+        package: "rewritedb"
+        out: "rewrite/internal/rewritedb"
+        emit_empty_slices: true

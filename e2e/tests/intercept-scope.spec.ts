@@ -19,8 +19,9 @@ test.describe('Wapty MVP 2 — Target Scope & Live Interception', () => {
 
     // Open Target Scope tab and add an Include rule for /api path prefix.
     await page.getByRole('tab', { name: 'Target Scope' }).click();
-    await page.getByLabel('Scope path prefix').fill('/api');
-    await page.getByRole('button', { name: 'Add Rule' }).click();
+    const scopeView = page.locator('wapty-scope-view');
+    await scopeView.getByLabel('Scope path prefix').fill('/api');
+    await scopeView.getByRole('button', { name: 'Add Rule' }).click();
 
     const scopeRows = page.locator('wapty-scope-view tbody tr');
     await expect(scopeRows).toHaveCount(1);
@@ -41,7 +42,7 @@ test.describe('Wapty MVP 2 — Target Scope & Live Interception', () => {
       path: '/public/health',
     });
 
-    const historyRows = page.locator('wtk-table tbody tr');
+    const historyRows = page.locator('wapty-history-view wtk-table tbody tr');
     await expect(historyRows).toHaveCount(2);
 
     // Toggle "In-scope only" in History filter bar.
@@ -74,7 +75,7 @@ test.describe('Wapty MVP 2 — Target Scope & Live Interception', () => {
       .getByLabel('In-scope only')
       .uncheck();
     await expect(historyRows).toHaveCount(3);
-    await expect(page.locator('wtk-table')).not.toContainText('/unrecorded/noise');
+    await expect(page.locator('wapty-history-view wtk-table')).not.toContainText('/unrecorded/noise');
   });
 
   test('intercepts, edits, forwards, and drops live requests and responses', async ({
@@ -106,7 +107,7 @@ test.describe('Wapty MVP 2 — Target Scope & Live Interception', () => {
     ).toContainText('1');
 
     // Edit request body in wtk-http-editor and Forward.
-    const editor = page.locator('wtk-http-editor textarea');
+    const editor = page.locator('wapty-intercept-view wtk-http-editor textarea');
     await expect(editor).toHaveValue(/original-widget/);
     const reqText = await editor.inputValue();
     await editor.fill(reqText.replace('original-widget', 'edited-widget'));
@@ -131,13 +132,13 @@ test.describe('Wapty MVP 2 — Target Scope & Live Interception', () => {
 
     // Verify History recorded BOTH original and edited request & response.
     await page.getByRole('tab', { name: 'HTTP History' }).click();
-    const historyRows = page.locator('wtk-table tbody tr');
+    const historyRows = page.locator('wapty-history-view wtk-table tbody tr');
     await expect(historyRows).toHaveCount(1);
     await expect(historyRows.first()).toContainText('Req/Resp');
     await historyRows.first().click();
 
-    const requestViewer = page.locator('wtk-http-viewer[mode="request"]');
-    const responseViewer = page.locator('wtk-http-viewer[mode="response"]');
+    const requestViewer = page.locator('wapty-history-view wtk-http-viewer[mode="request"]');
+    const responseViewer = page.locator('wapty-history-view wtk-http-viewer[mode="response"]');
     await expect(requestViewer).toContainText('edited-widget');
     await expect(responseViewer).toContainText('e2e-edited-response');
 

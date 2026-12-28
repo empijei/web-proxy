@@ -41,7 +41,8 @@ func runMain() error {
 	var cfg wapty.Config
 	flag.StringVar(&cfg.ProxyAddr, "proxy-addr", wapty.DefaultProxyAddr, "listen address for the MITM proxy")
 	flag.StringVar(&cfg.UIAddr, "ui-addr", wapty.DefaultUIAddr, "listen address for the Web UI and API server")
-	flag.StringVar(&cfg.DataDir, "data-dir", defaultDataDir, "directory for CA certificates and SQLite history")
+	flag.StringVar(&cfg.DataDir, "data-dir", defaultDataDir, "directory for CA certificates and SQLite project databases")
+	flag.StringVar(&cfg.ProjectName, "project", "default", "project session name ('default' uses history.db, others use <name>.wapty.db)")
 	flag.StringVar(&cfg.DevUIDir, "dev-ui-dir", "", "serve UI assets from a local directory instead of embedded build")
 	flag.Parse()
 

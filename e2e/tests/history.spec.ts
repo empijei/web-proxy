@@ -37,7 +37,7 @@ test.describe('Wapty MVP 1 — Live HTTP History Viewer', () => {
     expect(res2.statusCode).toBe(201);
 
     // Rows stream into wtk-table automatically via SSE.
-    const rows = page.locator('wtk-table tbody tr');
+    const rows = page.locator('wapty-history-view wtk-table tbody tr');
     await expect(rows).toHaveCount(2);
     await expect(rows.nth(0)).toContainText('/hello?foo=bar');
     await expect(rows.nth(1)).toContainText('POST');
@@ -46,8 +46,8 @@ test.describe('Wapty MVP 1 — Live HTTP History Viewer', () => {
 
     // Click the POST row and verify Request & Response viewers load from /api/history/entry.
     await rows.nth(1).click();
-    const requestViewer = page.locator('wtk-http-viewer[mode="request"]');
-    const responseViewer = page.locator('wtk-http-viewer[mode="response"]');
+    const requestViewer = page.locator('wapty-history-view wtk-http-viewer[mode="request"]');
+    const responseViewer = page.locator('wapty-history-view wtk-http-viewer[mode="response"]');
 
     await expect(requestViewer).toContainText(/POST .*\/api\/widgets HTTP\/1\.1/);
     await expect(requestViewer).toContainText('"widget": "sprocket"');

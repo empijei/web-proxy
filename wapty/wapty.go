@@ -9,18 +9,23 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/empijei/web-proxy/agent"
 	"github.com/empijei/web-proxy/collab"
+	"github.com/empijei/web-proxy/fuzzer"
 	"github.com/empijei/web-proxy/history"
 	"github.com/empijei/web-proxy/intercept"
 	l "github.com/empijei/web-proxy/log"
 	"github.com/empijei/web-proxy/mcp"
 	"github.com/empijei/web-proxy/proxy"
 	"github.com/empijei/web-proxy/repeater"
+	"github.com/empijei/web-proxy/rewrite"
 	"github.com/empijei/web-proxy/scope"
 	"github.com/empijei/web-proxy/ui"
 	"github.com/empijei/web-proxy/ui/api"
@@ -39,14 +44,52 @@ const (
 
 // Config controls how Wapty runs.
 type Config struct {
-	// DataDir stores the CA certificate/key and SQLite history database.
+	// DataDir stores the CA certificate/key and SQLite project databases.
 	DataDir string
+	// ProjectName selects the SQLite project DB ("default" uses history.db; custom names use <name>.wapty.db).
+	ProjectName string
 	// ProxyAddr is the listen address for the MITM HTTP/HTTPS proxy.
 	ProxyAddr string
 	// UIAddr is the listen address for the Web UI and sRPC API server.
 	UIAddr string
 	// DevUIDir, if non-empty, serves UI files from disk instead of embedded assets.
 	DevUIDir string
+}
+
+const defaultProjectName = "default"
+
+func resolveProjectDB(dataDir, project string) (projectName, dbPath string) {
+	p := strings.TrimSpace(project)
+	if p == "" || p == defaultProjectName || p == "history" {
+		return defaultProjectName, filepath.Join(dataDir, "history.db")
+	}
+	clean := filepath.Base(p)
+	clean = strings.TrimSuffix(clean, ".wapty.db")
+	return clean, filepath.Join(dataDir, clean+".wapty.db")
+}
+
+func discoverProjects(dataDir string) []string {
+	entries, err := os.ReadDir(dataDir)
+	if err != nil {
+		return []string{defaultProjectName}
+	}
+	var projects []string
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if name == "history.db" {
+			projects = append(projects, defaultProjectName)
+		} else if trimmed, ok := strings.CutSuffix(name, ".wapty.db"); ok {
+			projects = append(projects, trimmed)
+		}
+	}
+	if len(projects) == 0 {
+		projects = append(projects, defaultProjectName)
+	}
+	slices.Sort(projects)
+	return slices.Compact(projects)
 }
 
 func (c Config) withDefaults() Config {
@@ -78,7 +121,7 @@ func Run(ctx context.Context, cfg Config) error {
 		return fmt.Errorf("create proxy: %w", err)
 	}
 
-	dbPath := filepath.Join(cfg.DataDir, "history.db")
+	projectName, dbPath := resolveProjectDB(cfg.DataDir, cfg.ProjectName)
 	db, err := history.OpenDB(ctx, dbPath)
 	if err != nil {
 		return fmt.Errorf("open history db: %w", err)
@@ -96,6 +139,11 @@ func Run(ctx context.Context, cfg Config) error {
 	ie := intercept.NewEngine(sm.InScope)
 	defer ie.Stop()
 
+	rw, err := rewrite.NewEngine(ctx, db)
+	if err != nil {
+		return fmt.Errorf("create rewrite engine: %w", err)
+	}
+
 	r, err := history.NewRecorder(ctx, db)
 	if err != nil {
 		return fmt.Errorf("create history recorder: %w", err)
@@ -110,6 +158,7 @@ func Run(ctx context.Context, cfg Config) error {
 	p.SetLastID(lastID)
 	p.Intercept(caDownloadMiddleware(cert), nil)
 	p.Intercept(ie.MiddleWare())
+	p.Intercept(rw.MiddleWare())
 	p.Intercept(r.MiddleWare())
 
 	allocID := func() ui.RoundTripID {
@@ -127,8 +176,10 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	defer col.Stop()
 
+	fz := fuzzer.NewService(sm)
 	ag := agent.NewService(r, sm, ie, allocID)
 	mcpSrv := mcp.NewServer(r, sm, rep, col, ag)
+	mcpSrv.SetFuzzer(fz)
 
 	uiMux := http.NewServeMux()
 	api.Setup(ctx, uiMux, api.Services{
@@ -136,9 +187,18 @@ func Run(ctx context.Context, cfg Config) error {
 		Scope:     sm,
 		Intercept: ie,
 		Repeater:  rep,
+		Rewrite:   rw,
+		Fuzzer:    fz,
 		Collab:    col,
 		Agent:     ag,
 		MCP:       mcpSrv,
+		Session: func() ui.SessionInfoResponse {
+			return ui.SessionInfoResponse{
+				ProjectName: projectName,
+				DBPath:      dbPath,
+				Projects:    discoverProjects(cfg.DataDir),
+			}
+		},
 		CACertPEM: cert,
 	})
 	uiMux.Handle("/", ui.StaticHandler(cfg.DevUIDir))

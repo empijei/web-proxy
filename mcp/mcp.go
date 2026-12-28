@@ -18,6 +18,7 @@ import (
 
 	"github.com/empijei/web-proxy/agent"
 	"github.com/empijei/web-proxy/collab"
+	"github.com/empijei/web-proxy/fuzzer"
 	"github.com/empijei/web-proxy/history"
 	"github.com/empijei/web-proxy/repeater"
 	"github.com/empijei/web-proxy/scope"
@@ -46,6 +47,9 @@ const (
 	argAgentName      = "agent_name"
 	argSeverity       = "severity"
 	argHost           = "host"
+	argScheme         = "scheme"
+	argPort           = "port"
+	argRawRequest     = "raw_request"
 )
 
 // Server serves Wapty's AI agent tools over the Model Context Protocol (JSON-RPC 2.0).
@@ -55,6 +59,7 @@ type Server struct {
 	rep    *repeater.Service
 	collab *collab.Service
 	agent  *agent.Service
+	fuzzer *fuzzer.Service
 }
 
 // NewServer constructs an MCP server wired directly to Wapty's backend services.
@@ -66,6 +71,11 @@ func NewServer(rec *history.Recorder, sm *scope.Manager, rep *repeater.Service, 
 		collab: col,
 		agent:  ag,
 	}
+}
+
+// SetFuzzer attaches the fuzzer service so the fuzz_request MCP tool is enabled.
+func (s *Server) SetFuzzer(fz *fuzzer.Service) {
+	s.fuzzer = fz
 }
 
 type rpcRequest struct {
@@ -196,15 +206,15 @@ func (s *Server) toolDefinitions() []toolDefinition {
 				"Guarded by Wapty scope lock, rate limit, and optional human approval. Recorded in History under agent:<name>.",
 			InputSchema: schemaObj(map[string]any{
 				"source_round_trip_id": schemaProp(schemaTypeInteger, ""),
-				"scheme":               schemaEnum([]string{"http", "https"}, ""),
+				argScheme:              schemaEnum([]string{"http", "https"}, ""),
 				argHost:                schemaProp(schemaTypeString, ""),
-				"port":                 schemaProp(schemaTypeInteger, ""),
+				argPort:                schemaProp(schemaTypeInteger, ""),
 				"method":               schemaProp(schemaTypeString, ""),
 				"path":                 schemaProp(schemaTypeString, ""),
 				"set_headers":          map[string]any{schemaKeyType: schemaTypeObject, "additionalProperties": schemaProp(schemaTypeString, "")},
 				"remove_headers":       schemaArray(schemaTypeString),
 				"body":                 schemaProp(schemaTypeString, ""),
-				"raw_request":          schemaProp(schemaTypeString, ""),
+				argRawRequest:          schemaProp(schemaTypeString, ""),
 				"follow_redirects":     schemaProp(schemaTypeBoolean, ""),
 				"max_response_bytes":   schemaProp(schemaTypeInteger, ""),
 				argAgentName:           schemaProp(schemaTypeString, ""),
@@ -216,10 +226,10 @@ func (s *Server) toolDefinitions() []toolDefinition {
 			InputSchema: schemaObj(map[string]any{
 				"source_round_trip_id": schemaProp(schemaTypeInteger, ""),
 				"name":                 schemaProp(schemaTypeString, ""),
-				"scheme":               schemaProp(schemaTypeString, ""),
+				argScheme:              schemaProp(schemaTypeString, ""),
 				argHost:                schemaProp(schemaTypeString, ""),
-				"port":                 schemaProp(schemaTypeInteger, ""),
-				"raw_request":          schemaProp(schemaTypeString, ""),
+				argPort:                schemaProp(schemaTypeInteger, ""),
+				argRawRequest:          schemaProp(schemaTypeString, ""),
 			}),
 		},
 		{
@@ -244,6 +254,23 @@ func (s *Server) toolDefinitions() []toolDefinition {
 				"repro_request": schemaProp(schemaTypeString, ""),
 				argAgentName:    schemaProp(schemaTypeString, ""),
 			}, "title", argSeverity),
+		},
+		{
+			Name: "fuzz_request",
+			Description: "Run a bounded, scope-locked parameterized fuzz sweep replacing §marker§ placeholders in raw_request " +
+				"using custom payloads, a built-in wordlist (common-paths, sqli-basic, xss-basic, auth-bypass), or a numeric range.",
+			InputSchema: schemaObj(map[string]any{
+				argScheme:              schemaEnum([]string{"http", "https"}, ""),
+				argHost:                schemaProp(schemaTypeString, ""),
+				argPort:                schemaProp(schemaTypeInteger, ""),
+				argRawRequest:          schemaProp(schemaTypeString, "Raw HTTP request containing §marker§"),
+				"payloads":             schemaArray(schemaTypeString),
+				"wordlist":             schemaProp(schemaTypeString, "Built-in wordlist name or 'numbers'"),
+				"range_start":          schemaProp(schemaTypeInteger, ""),
+				"range_end":            schemaProp(schemaTypeInteger, ""),
+				"concurrency":          schemaProp(schemaTypeInteger, ""),
+				"max_requests_per_sec": schemaProp(schemaTypeInteger, ""),
+			}, argHost, argRawRequest),
 		},
 	}
 }
@@ -374,6 +401,8 @@ func (s *Server) callTool(ctx context.Context, name string, args json.RawMessage
 		return s.toolAnnotateEntry(ctx, args)
 	case "report_finding":
 		return s.toolReportFinding(ctx, args)
+	case "fuzz_request":
+		return s.toolFuzzRequest(ctx, args)
 	default:
 		return errResult(fmt.Errorf("unknown tool %q", name))
 	}
@@ -689,6 +718,84 @@ func (s *Server) toolReportFinding(ctx context.Context, args json.RawMessage) to
 		return errResult(err)
 	}
 	return okJSON(f)
+}
+
+func (s *Server) toolFuzzRequest(ctx context.Context, args json.RawMessage) toolCallResult {
+	if s.fuzzer == nil {
+		return errResult(errors.New("fuzzer service not configured"))
+	}
+	enforceScope := true
+	if s.agent != nil {
+		g := s.agent.Guardrails()
+		if !g.ActiveRequestsEnabled {
+			return errResult(errors.New("agent active requests are disabled in Wapty guardrails"))
+		}
+		enforceScope = g.EnforceScope
+	}
+	var in struct {
+		Scheme            string   `json:"scheme"`
+		Host              string   `json:"host"`
+		Port              int      `json:"port"`
+		RawRequest        string   `json:"raw_request"`
+		Payloads          []string `json:"payloads"`
+		Wordlist          string   `json:"wordlist"`
+		RangeStart        int      `json:"range_start"`
+		RangeEnd          int      `json:"range_end"`
+		Concurrency       int      `json:"concurrency"`
+		MaxRequestsPerSec int      `json:"max_requests_per_sec"`
+	}
+	if err := json.Unmarshal(args, &in); err != nil {
+		return errResult(err)
+	}
+	results, err := s.fuzzer.RunSync(ctx, ui.FuzzerRunRequest{
+		Scheme:            in.Scheme,
+		Host:              in.Host,
+		Port:              in.Port,
+		RawRequest:        in.RawRequest,
+		Payloads:          in.Payloads,
+		Wordlist:          in.Wordlist,
+		RangeStart:        in.RangeStart,
+		RangeEnd:          in.RangeEnd,
+		Concurrency:       in.Concurrency,
+		MaxRequestsPerSec: in.MaxRequestsPerSec,
+		EnforceScope:      enforceScope,
+	})
+	if err != nil {
+		return errResult(err)
+	}
+	// Strip full raw responses in summary so agent context stays compact.
+	type compactResult struct {
+		Index         int    `json:"index"`
+		Payload       string `json:"payload"`
+		StatusCode    int    `json:"status_code"`
+		ResponseBytes int64  `json:"response_bytes"`
+		LengthDelta   int64  `json:"length_delta"`
+		DurationMS    int64  `json:"duration_ms"`
+		Interesting   bool   `json:"interesting"`
+		Error         string `json:"error,omitempty"`
+	}
+	compact := make([]compactResult, len(results))
+	interestingCount := 0
+	for i, r := range results {
+		if r.Interesting {
+			interestingCount++
+		}
+		compact[i] = compactResult{
+			Index:         r.Index,
+			Payload:       r.Payload,
+			StatusCode:    r.StatusCode,
+			ResponseBytes: r.ResponseBytes,
+			LengthDelta:   r.LengthDelta,
+			DurationMS:    r.DurationMS,
+			Interesting:   r.Interesting,
+			Error:         r.Error,
+		}
+	}
+	return okJSON(map[string]any{
+		"total":       len(compact),
+		"interesting": interestingCount,
+		"results":     compact,
+	})
 }
 
 // Handler returns an http.Handler implementing MCP Streamable HTTP at /mcp.

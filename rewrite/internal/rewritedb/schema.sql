@@ -1,0 +1,10 @@
+CREATE TABLE IF NOT EXISTS rewrite_rules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    phase TEXT NOT NULL DEFAULT 'request',
+    target TEXT NOT NULL DEFAULT 'header',
+    is_regex BOOLEAN NOT NULL DEFAULT FALSE,
+    match_pattern TEXT NOT NULL DEFAULT '',
+    replacement TEXT NOT NULL DEFAULT '',
+    comment TEXT NOT NULL DEFAULT ''
+);
