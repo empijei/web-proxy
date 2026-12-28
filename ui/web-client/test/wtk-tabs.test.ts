@@ -35,7 +35,9 @@ describe('WTKTabs', () => {
 
   it('initially displays the first tab content', () => {
     const content = element.shadowRoot!.querySelector('.tab-content');
-    expect(content?.textContent?.trim()).to.equal(testTabsData[0].content);
+    expect(content?.textContent?.trim()).to.equal(
+      'User profile details go here.',
+    );
 
     const buttons = element.shadowRoot!.querySelectorAll('.tab-button');
     expect(buttons[0].classList.contains('active')).to.be.true;
@@ -52,7 +54,7 @@ describe('WTKTabs', () => {
     buttons[1].click();
     await element.updateComplete;
 
-    expect(content?.textContent?.trim()).to.equal(testTabsData[1].content);
+    expect(content?.textContent?.trim()).to.equal('This is bold');
     expect(buttons[1].classList.contains('active')).to.be.true;
     expect(buttons[1].getAttribute('aria-selected')).to.equal('true');
     expect(buttons[0].classList.contains('active')).to.be.false;
@@ -62,7 +64,7 @@ describe('WTKTabs', () => {
     buttons[2].click();
     await element.updateComplete;
 
-    expect(content?.textContent?.trim()).to.equal(testTabsData[2].content);
+    expect(content?.textContent?.trim()).to.equal('View your recent alerts.');
     expect(buttons[2].classList.contains('active')).to.be.true;
   });
 

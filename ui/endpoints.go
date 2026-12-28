@@ -2,6 +2,8 @@
 package ui
 
 const (
-	// APIPath is the root path for all he API.
+	// APIPath is the root path for all the API.
 	APIPath = "/api"
+	// CACertPath is the path to download the proxy root CA certificate in PEM format.
+	CACertPath = "/ca.crt"
 )

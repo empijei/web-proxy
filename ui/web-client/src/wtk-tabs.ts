@@ -18,7 +18,9 @@ export class WTKTabs extends LitElement {
 
   static styles = css`
     :host {
-      display: block;
+      display: flex;
+      flex-direction: column;
+      height: 100%;
       font-family: sans-serif;
       border: 1px solid #ddd;
       border-radius: 8px;
@@ -29,10 +31,11 @@ export class WTKTabs extends LitElement {
       display: flex;
       background: #f4f4f4;
       border-bottom: 1px solid #ddd;
+      flex: 0 0 auto;
     }
 
     .tab-button {
-      padding: 12px 20px;
+      padding: 10px 18px;
       cursor: pointer;
       border: none;
       background: none;
@@ -53,7 +56,11 @@ export class WTKTabs extends LitElement {
     }
 
     .tab-content {
-      padding: 20px;
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: auto;
       animation: fadeIn 0.1s ease;
     }
 

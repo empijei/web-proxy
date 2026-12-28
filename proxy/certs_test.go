@@ -8,18 +8,18 @@ import (
 )
 
 func TestCA(t *testing.T) {
-	tst.Go(t)
+	a := tst.Go(t)
 	dir := t.TempDir()
-	caCertTmp, caKeyTmp := tst.Do2(
-		proxy.GenerateCA())(t)
-	tst.No(
-		proxy.StoreCA(dir, caCertTmp, caKeyTmp), t)
+	caCertTmp, caKeyTmp := a.Do2(
+		proxy.GenerateCA())
+	a.No(
+		proxy.StoreCA(dir, caCertTmp, caKeyTmp))
 
-	caCert, caKey := tst.Do2(
-		proxy.LoadCA(dir))(t)
-	_ = tst.Do(
-		proxy.ParseCA(caCert, caKey))(t)
+	caCert, caKey := a.Do2(
+		proxy.LoadCA(dir))
+	_ = a.Do(
+		proxy.ParseCA(caCert, caKey))
 
-	tst.Is(string(caCertTmp), string(caCert), t)
-	tst.Is(string(caKeyTmp), string(caKey), t)
+	a.Is(string(caCertTmp), string(caCert))
+	a.Is(string(caKeyTmp), string(caKey))
 }

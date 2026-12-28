@@ -8,6 +8,7 @@ import (
 
 	"github.com/elazarl/goproxy"
 	l "github.com/empijei/web-proxy/log"
+	"github.com/empijei/web-proxy/ui"
 )
 
 // Proxy is a machine-in-the-middle proxy.
@@ -41,6 +42,17 @@ func New(ca *tls.Certificate, name string) (*Proxy, error) {
 	p.gp.OnRequest().DoFunc(p.onReq)
 	p.gp.OnResponse().DoFunc(p.onResp)
 	return p, nil
+}
+
+// SetLastID sets the starting ID counter for new roundtrips so IDs continue
+// monotonically after previously persisted roundtrips.
+//
+// SetLastID MUST be called before starting the proxy.
+func (p *Proxy) SetLastID(id ui.RoundTripID) {
+	if p.started.Load() {
+		panic("cannot call SetLastID after the proxy.Handler has been created")
+	}
+	p.ids.Store(uint64(id))
 }
 
 // Intercept allows to setup additional request or response interception logic.

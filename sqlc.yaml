@@ -1,0 +1,10 @@
+version: "2"
+sql:
+  - engine: "sqlite"
+    queries: "history/internal/historydb/queries.sql"
+    schema: "history/internal/historydb/schema.sql"
+    gen:
+      go:
+        package: "historydb"
+        out: "history/internal/historydb"
+        emit_empty_slices: true

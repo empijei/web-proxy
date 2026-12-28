@@ -30,3 +30,13 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# macOS
+.DS_Store
+
+# E2E tests
+e2e/node_modules/
+e2e/.tmp/
+e2e/test-results/
+e2e/playwright-report/
+

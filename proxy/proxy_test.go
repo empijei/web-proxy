@@ -14,9 +14,9 @@ import (
 )
 
 func TestProxy(t *testing.T) {
-	tst.Go(t)
+	a := tst.Go(t)
 	cert, ca := proxytesting.SetupCert(t)
-	p := tst.Do(proxy.New(cert, "test"))(t)
+	p := a.Do(proxy.New(cert, "test"))
 	var (
 		gotReq      *http.Request
 		gotRespBody string
@@ -53,15 +53,15 @@ func TestProxy(t *testing.T) {
 	})
 	remote, cl := proxytesting.SetupProxyAndClient(t, ca, p, h)
 
-	tst.Is("https", tst.Do(url.Parse(
-		remote))(t).Scheme, t)
-	resp := tst.Do(cl.Get(remote))(t)
-	tst.Is(http.StatusOK, resp.StatusCode, t)
-	tst.Is(msg, string(tst.Do(io.ReadAll(
-		resp.Body))(t)), t)
-	tst.Is(http.MethodGet, gotReq.Method, t)
-	tst.Is(msg, gotRespBody, t)
-	tst.Is(42, gotVal, t)
-	tst.Is(gotReqID, gotRespID, t)
-	tst.Is("test", gotProxy, t)
+	a.Is("https", a.Do(url.Parse(
+		remote)).Scheme)
+	resp := a.Do(cl.Get(remote))
+	a.Is(http.StatusOK, resp.StatusCode)
+	a.Is(msg, string(a.Do(io.ReadAll(
+		resp.Body))))
+	a.Is(http.MethodGet, gotReq.Method)
+	a.Is(msg, gotRespBody)
+	a.Is(42, gotVal)
+	a.Is(gotReqID, gotRespID)
+	a.Is("test", gotProxy)
 }

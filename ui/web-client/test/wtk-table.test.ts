@@ -1,13 +1,16 @@
 import { html } from 'lit';
 import { fixture, expect } from '@open-wc/testing';
 
-import type { WTKTable } from '../src/wtk-table.js';
+import type { RowSelectDetail, WTKTable } from '../src/wtk-table.js';
 import '../src/wtk-table.js';
 
 describe('WTKTable', () => {
   let element: WTKTable;
 
-  const testTableData = [{ ID: 1, name: 'Item', count: 5, status: 'Active' }];
+  const testTableData = [
+    { ID: 1, name: 'Item', count: 5, status: 'Active' },
+    { ID: 2, name: 'Alpha', count: 2, status: 'Pending' },
+  ];
 
   const testTableHeaders = [
     { Key: 'ID', Label: '#' },
@@ -43,11 +46,10 @@ describe('WTKTable', () => {
     expect(trs.length).to.equal(testTableData.length);
   });
 
-  it('renders cell content correctly', () => {
-    // Note: ensure test data keys match headers exactly (case-sensitive)
+  it('renders cell content correctly', async () => {
     const data = [{ ID: 2, name: 'Test Item', count: 10, status: 'Pending' }];
     element.rows = data;
-    element.requestUpdate();
+    await element.updateComplete;
 
     const cells = element.shadowRoot!.querySelectorAll('tbody td');
     expect(cells[0].textContent?.trim()).to.equal('2');
@@ -64,29 +66,20 @@ describe('WTKTable', () => {
     });
   });
 
-  // GEMINI: The following tests don't pass, but I know for a fact that the component works because I tested it.
-  // Fix the tests.
-
   it('updates column width on resize', async () => {
     const resizer = element.shadowRoot!.querySelector(
       '.resizer',
     ) as HTMLElement;
 
     const cols = element.shadowRoot!.querySelectorAll('col');
-    const initialWidth = cols[0].style.width;
+    const initialWidth = parseInt(cols[0].style.width, 10);
 
-    // Simulate mouse down on the first resizer
-    resizer.dispatchEvent(new MouseEvent('mousedown', { pageX: 100 } as any));
-
-    // Simulate mouse move
-    document.dispatchEvent(new MouseEvent('mousemove', { pageX: 150 } as any));
-
-    // Re-render
+    resizer.dispatchEvent(new MouseEvent('mousedown', { clientX: 100 }));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 150 }));
     await element.updateComplete;
 
     expect(cols[0].style.width).to.equal(`${initialWidth + 50}px`);
 
-    // Simulate mouse up
     document.dispatchEvent(new MouseEvent('mouseup'));
   });
 
@@ -95,13 +88,48 @@ describe('WTKTable', () => {
       '.resizer',
     ) as HTMLElement;
 
-    resizer.dispatchEvent(new MouseEvent('mousedown', { pageX: 500 } as any));
-    document.dispatchEvent(new MouseEvent('mousemove', { pageX: 100 } as any)); // Delta = -400
+    resizer.dispatchEvent(new MouseEvent('mousedown', { clientX: 500 }));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 100 }));
     await element.updateComplete;
 
     const cols = element.shadowRoot!.querySelectorAll('col');
     expect(cols[0].style.width).to.equal('50px');
 
     document.dispatchEvent(new MouseEvent('mouseup'));
+  });
+
+  it('emits row-select on click and supports keyboard navigation', async () => {
+    const selected: number[] = [];
+    element.addEventListener('row-select', e => {
+      selected.push((e as CustomEvent<RowSelectDetail>).detail.id);
+    });
+
+    const rows = element.shadowRoot!.querySelectorAll(
+      'tbody tr',
+    ) as NodeListOf<HTMLTableRowElement>;
+    rows[0].click();
+    await element.updateComplete;
+
+    expect(selected).to.deep.equal([1]);
+    expect(element.selectedId).to.equal(1);
+
+    element.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
+    await element.updateComplete;
+
+    expect(selected).to.deep.equal([1, 2]);
+    expect(element.selectedId).to.equal(2);
+  });
+
+  it('sorts rows when clicking column header', async () => {
+    const ths = element.shadowRoot!.querySelectorAll(
+      'th',
+    ) as NodeListOf<HTMLTableCellElement>;
+    ths[1].click(); // sort by name asc
+    await element.updateComplete;
+
+    const firstRowCells = element.shadowRoot!.querySelectorAll(
+      'tbody tr:first-child td',
+    );
+    expect(firstRowCells[1].textContent?.trim()).to.equal('Alpha');
   });
 });

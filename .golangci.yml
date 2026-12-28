@@ -168,6 +168,8 @@ linters:
       os-temp-dir: true
 
   exclusions:
+    paths:
+      - node_modules
     rules:
       - linters:
           - gocritic

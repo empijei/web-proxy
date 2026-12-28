@@ -2,7 +2,10 @@ package history
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"iter"
+	"net/http"
 
 	"github.com/empijei/chans"
 	"github.com/empijei/srpc"
@@ -45,5 +48,29 @@ func (r *Recorder) RegisterAPI(ctx context.Context, mux srpc.Mux) {
 				}
 			}
 		}, nil
+	})
+
+	ui.HistoryEntryEP.Register(mux, func(ctx context.Context, req ui.HistoryEntryRequest) (ui.HistoryEntryResponse, error) {
+		e, err := r.Get(ctx, req.ID)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ui.HistoryEntryResponse{}, &srpc.WireError{
+					Code: http.StatusNotFound,
+					Msg:  "history entry not found",
+				}
+			}
+			return ui.HistoryEntryResponse{}, err
+		}
+		return ui.HistoryEntryResponse{
+			Metadata:         e.Metadata,
+			OriginalRequest:  e.OriginalRequest(),
+			EditedRequest:    e.EditedRequest(),
+			OriginalResponse: e.OriginalResponse(),
+			EditedResponse:   e.EditedResponse(),
+		}, nil
+	})
+
+	ui.HistorySearchEP.Register(mux, func(ctx context.Context, req ui.HistorySearchRequest) (ui.HistorySearchResponse, error) {
+		return r.Search(ctx, req)
 	})
 }

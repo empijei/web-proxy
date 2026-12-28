@@ -17,10 +17,11 @@ import (
 // SetupCert sets up a simple certificate authority.
 func SetupCert(t *testing.T) (ca *tls.Certificate, caCertPool *x509.CertPool) {
 	t.Helper()
-	caCert, caKey := tst.Do2(proxy.GenerateCA())(t)
-	rootCert := tst.Do(proxy.ParseCA(caCert, caKey))(t)
+	a := tst.Sync(t)
+	caCert, caKey := a.Do2(proxy.GenerateCA())
+	rootCert := a.Do(proxy.ParseCA(caCert, caKey))
 	caCertPool = x509.NewCertPool()
-	leaf := tst.Do(x509.ParseCertificate(rootCert.Certificate[0]))(t)
+	leaf := a.Do(x509.ParseCertificate(rootCert.Certificate[0]))
 	caCertPool.AddCert(leaf)
 	return rootCert, caCertPool
 }
@@ -28,11 +29,12 @@ func SetupCert(t *testing.T) (ca *tls.Certificate, caCertPool *x509.CertPool) {
 // SetupProxyAndClient starts the proxy and creates a client that trusts its certs an uses it as a proxy.
 func SetupProxyAndClient(t tst.Test, caCertPool *x509.CertPool, p *proxy.Proxy, remoteHandler http.Handler) (remoteURL string, cl *http.Client) {
 	t.Helper()
+	a := tst.Sync(t)
 	mitm := httptest.NewServer(p.Handler())
 	t.Cleanup(func() {
 		mitm.Close()
 	})
-	u := tst.Do(url.Parse(mitm.URL))(t)
+	u := a.Do(url.Parse(mitm.URL))
 	transport := &http.Transport{
 		TLSClientConfig: &tls.Config{
 			RootCAs: caCertPool,

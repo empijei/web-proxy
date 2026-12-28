@@ -1,12 +1,6 @@
-export class HTTPError extends Error {
-  constructor(
-    public readonly status: number,
-    public readonly message: string,
-  ) {
-    super(message);
-    this.name = 'HTTPError';
-  }
-}
+import { HTTPError } from './api-client.js';
+
+export { HTTPError };
 
 export type ProcedureJSON<ResponseT, RequestT> = (
   req: RequestT,
@@ -17,7 +11,6 @@ export function RemoteJSONEndpoint<ResponseT, RequestT>(
   method: string,
   origin: string,
   path: string,
-  authorization?: string,
 ): ProcedureJSON<ResponseT, RequestT> {
   const stateChanging = !(
     method === 'GET' ||
@@ -32,15 +25,15 @@ export function RemoteJSONEndpoint<ResponseT, RequestT>(
 
     if (stateChanging) {
       response = await fetch(url, {
-        method: method,
+        method,
         body: params,
         headers: { 'Content-Type': 'application/json' },
         signal: sig,
       });
     } else {
-      url.searchParams.set('srpc', JSON.stringify(req));
+      url.searchParams.set('srpc', params);
       response = await fetch(url, {
-        method: method,
+        method,
         signal: sig,
       });
     }

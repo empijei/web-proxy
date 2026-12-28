@@ -1,0 +1,433 @@
+import { LitElement, html, css } from 'lit';
+import { customElement, property, state } from 'lit/decorators.js';
+
+import './wtk-divider.js';
+import './wtk-table.js';
+import './wtk-http-viewer.js';
+
+import type { Header, RowData, RowSelectDetail } from './wtk-table.js';
+import { SSEController } from './model/api-client-sse.js';
+import {
+  HISTORY_TRAFFIC_PATH,
+  HistoryEntryResponse,
+  HistoryMetadataRequest,
+  HistoryMetadataResponse,
+  HistorySearchRequest,
+  fetchHistoryEntry,
+  searchHistory,
+} from './model/history-api.js';
+
+const TABLE_HEADERS: Header[] = [
+  { Key: 'ID', Label: '#', Width: 64 },
+  { Key: 'Method', Label: 'Method', Width: 80 },
+  { Key: 'Host', Label: 'Host', Width: 220 },
+  { Key: 'PathAndQuery', Label: 'Path', Width: 300 },
+  { Key: 'StatusCode', Label: 'Status', Width: 76 },
+  { Key: 'ContentType', Label: 'Content-Type', Width: 180 },
+  { Key: 'Time', Label: 'Time', Width: 100 },
+  { Key: 'ProxyName', Label: 'Proxy', Width: 130 },
+  { Key: 'Edited', Label: 'Edited', Width: 84 },
+];
+
+const METHODS = ['', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
+const STATUS_GROUPS = [
+  { value: '', label: 'All status', min: 0, max: 0 },
+  { value: '2xx', label: '2xx', min: 200, max: 299 },
+  { value: '3xx', label: '3xx', min: 300, max: 399 },
+  { value: '4xx', label: '4xx', min: 400, max: 499 },
+  { value: '5xx', label: '5xx', min: 500, max: 599 },
+];
+
+function formatTime(iso: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleTimeString();
+}
+
+function toTableRow(m: HistoryMetadataResponse): RowData {
+  const editedFlags: string[] = [];
+  if (m.RequestEdited) editedFlags.push('Req');
+  if (m.ResponseEdited) editedFlags.push('Resp');
+  return {
+    ID: m.ID,
+    Method: m.Method,
+    Host: m.Host,
+    PathAndQuery: m.PathAndQuery,
+    StatusCode: m.StatusCode,
+    ContentType: m.ContentType,
+    Time: formatTime(m.StartedAt),
+    ProxyName: m.ProxyName,
+    Edited: editedFlags.join('/'),
+    _meta: m,
+  };
+}
+
+@customElement('wapty-history-view')
+export class WaptyHistoryView extends LitElement {
+  @property({ type: Boolean }) autoConnect = true;
+
+  @state() private liveEntries: HistoryMetadataResponse[] = [];
+
+  @state() private searchResults: HistoryMetadataResponse[] | null = null;
+
+  @state() private searchHasMore = false;
+
+  @state() private searching = false;
+
+  @state() private searchError = '';
+
+  @state() private hostFilter = '';
+
+  @state() private methodFilter = '';
+
+  @state() private statusFilter = '';
+
+  @state() private queryFilter = '';
+
+  @state() private selectedId: number | null = null;
+
+  @state() private selectedEntry: HistoryEntryResponse | null = null;
+
+  @state() private entryLoading = false;
+
+  @state() private entryError = '';
+
+  private readonly entryCache = new Map<number, HistoryEntryResponse>();
+
+  private sse?: SSEController<HistoryMetadataResponse, HistoryMetadataRequest>;
+
+  static styles = css`
+    :host {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      width: 100%;
+      min-height: 0;
+    }
+    .filter-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      background: #ffffff;
+      border-bottom: 1px solid #d9e2ec;
+      flex-wrap: wrap;
+    }
+    .filter-bar input,
+    .filter-bar select {
+      font-size: 13px;
+      padding: 5px 8px;
+      border: 1px solid #bcccdc;
+      border-radius: 4px;
+      background: #ffffff;
+      color: #102a43;
+    }
+    .filter-bar input[type='search'] {
+      min-width: 220px;
+      flex: 1 1 220px;
+    }
+    .filter-bar button {
+      font-size: 13px;
+      padding: 5px 10px;
+      border: 1px solid #bcccdc;
+      border-radius: 4px;
+      background: #f0f4f8;
+      color: #102a43;
+      cursor: pointer;
+    }
+    .filter-bar button.primary {
+      background: #102a43;
+      color: #ffffff;
+      border-color: #102a43;
+    }
+    .filter-bar button:hover {
+      filter: brightness(0.95);
+    }
+    .status-pill {
+      margin-left: auto;
+      font-size: 12px;
+      color: #486581;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #9fb3c8;
+      display: inline-block;
+    }
+    .dot.open {
+      background: #2e7d32;
+    }
+    .dot.error {
+      background: #c62828;
+    }
+    .error-banner {
+      padding: 6px 12px;
+      background: #ffebee;
+      color: #b71c1c;
+      font-size: 12px;
+      border-bottom: 1px solid #ffcdd2;
+    }
+    .workspace {
+      flex: 1;
+      min-height: 0;
+      width: 100%;
+    }
+    .pane {
+      height: 100%;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      background: #ffffff;
+    }
+  `;
+
+  connectedCallback() {
+    super.connectedCallback();
+    if (!this.sse) {
+      this.sse = new SSEController<
+        HistoryMetadataResponse,
+        HistoryMetadataRequest
+      >(
+        this,
+        '',
+        HISTORY_TRAFFIC_PATH,
+        {},
+        {
+          autoConnect: this.autoConnect,
+          onValue: item => {
+            this.liveEntries = [...this.liveEntries, item];
+          },
+        },
+      );
+      if (this.autoConnect) {
+        this.sse.connect();
+      }
+    }
+  }
+
+  private get _statusBounds(): { min: number; max: number } {
+    const found = STATUS_GROUPS.find(g => g.value === this.statusFilter);
+    return found ? { min: found.min, max: found.max } : { min: 0, max: 0 };
+  }
+
+  private get _displayedRows(): RowData[] {
+    if (this.searchResults !== null) {
+      return this.searchResults.map(toTableRow);
+    }
+    const host = this.hostFilter.trim().toLowerCase();
+    const method = this.methodFilter.trim().toUpperCase();
+    const { min, max } = this._statusBounds;
+
+    return this.liveEntries
+      .filter(m => {
+        if (host && !m.Host.toLowerCase().includes(host)) return false;
+        if (method && m.Method.toUpperCase() !== method) return false;
+        if (min > 0 && m.StatusCode < min) return false;
+        if (max > 0 && m.StatusCode > max) return false;
+        return true;
+      })
+      .map(toTableRow);
+  }
+
+  private async _runSearch(e?: Event) {
+    e?.preventDefault();
+    const hasServerQuery = this.queryFilter.trim() !== '';
+    const hasAnyFilter =
+      hasServerQuery ||
+      this.hostFilter.trim() !== '' ||
+      this.methodFilter !== '' ||
+      this.statusFilter !== '';
+
+    if (!hasAnyFilter) {
+      this.searchResults = null;
+      this.searchHasMore = false;
+      this.searchError = '';
+      return;
+    }
+
+    const { min, max } = this._statusBounds;
+    const req: HistorySearchRequest = {
+      Host: this.hostFilter.trim(),
+      Method: this.methodFilter,
+      StatusMin: min,
+      StatusMax: max,
+      Query: this.queryFilter.trim(),
+      Limit: 500,
+    };
+
+    this.searching = true;
+    this.searchError = '';
+    try {
+      const res = await searchHistory(req);
+      this.searchResults = res.Entries || [];
+      this.searchHasMore = Boolean(res.HasMore);
+    } catch (err) {
+      this.searchError =
+        err instanceof Error ? err.message : 'Failed to search history';
+    } finally {
+      this.searching = false;
+    }
+  }
+
+  private _clearFilters() {
+    this.hostFilter = '';
+    this.methodFilter = '';
+    this.statusFilter = '';
+    this.queryFilter = '';
+    this.searchResults = null;
+    this.searchHasMore = false;
+    this.searchError = '';
+  }
+
+  private async _onRowSelect(e: CustomEvent<RowSelectDetail>) {
+    const { id } = e.detail;
+    this.selectedId = id;
+    this.entryError = '';
+
+    const cached = this.entryCache.get(id);
+    if (cached) {
+      this.selectedEntry = cached;
+      return;
+    }
+
+    this.entryLoading = true;
+    try {
+      const entry = await fetchHistoryEntry({ ID: id });
+      this.entryCache.set(id, entry);
+      if (this.selectedId === id) {
+        this.selectedEntry = entry;
+      }
+    } catch (err) {
+      if (this.selectedId === id) {
+        this.selectedEntry = null;
+        this.entryError =
+          err instanceof Error ? err.message : 'Failed to load entry';
+      }
+    } finally {
+      if (this.selectedId === id) {
+        this.entryLoading = false;
+      }
+    }
+  }
+
+  render() {
+    const rows = this._displayedRows;
+    const sseStatus = this.sse?.status ?? 'idle';
+    const isSearchMode = this.searchResults !== null;
+
+    return html`
+      <form class="filter-bar" @submit=${this._runSearch}>
+        <input
+          type="search"
+          aria-label="Search requests and responses"
+          placeholder="Search URL, headers, or body (Enter to query DB)..."
+          .value=${this.queryFilter}
+          @input=${(e: Event) => {
+            this.queryFilter = (e.target as HTMLInputElement).value;
+            if (!this.queryFilter.trim() && isSearchMode) {
+              this.searchResults = null;
+            }
+          }}
+        />
+        <input
+          type="text"
+          aria-label="Filter by host"
+          placeholder="Host"
+          .value=${this.hostFilter}
+          @input=${(e: Event) => {
+            this.hostFilter = (e.target as HTMLInputElement).value;
+          }}
+        />
+        <select
+          aria-label="Filter by HTTP method"
+          .value=${this.methodFilter}
+          @change=${(e: Event) => {
+            this.methodFilter = (e.target as HTMLSelectElement).value;
+          }}
+        >
+          ${METHODS.map(
+            m => html`<option value="${m}">${m || 'All methods'}</option>`,
+          )}
+        </select>
+        <select
+          aria-label="Filter by status code"
+          .value=${this.statusFilter}
+          @change=${(e: Event) => {
+            this.statusFilter = (e.target as HTMLSelectElement).value;
+          }}
+        >
+          ${STATUS_GROUPS.map(
+            g => html`<option value="${g.value}">${g.label}</option>`,
+          )}
+        </select>
+        <button type="submit" class="primary" ?disabled=${this.searching}>
+          ${this.searching ? 'Searching...' : 'Search'}
+        </button>
+        <button type="button" @click=${this._clearFilters}>Clear</button>
+
+        <div class="status-pill">
+          <span class="dot ${sseStatus}"></span>
+          <span>
+            ${isSearchMode
+              ? `Search: ${rows.length}${this.searchHasMore ? '+' : ''} matches`
+              : `Live: ${rows.length} / ${this.liveEntries.length}`}
+          </span>
+        </div>
+      </form>
+
+      ${this.searchError
+        ? html`<div class="error-banner">${this.searchError}</div>`
+        : ''}
+      ${this.entryError
+        ? html`<div class="error-banner">${this.entryError}</div>`
+        : ''}
+
+      <div class="workspace">
+        <wtk-divider direction="horizontal">
+          <div slot="primary" class="pane">
+            <wtk-table
+              .headers=${TABLE_HEADERS}
+              .rows=${rows}
+              .selectedId=${this.selectedId}
+              @row-select=${this._onRowSelect}
+            ></wtk-table>
+          </div>
+          <div slot="secondary" class="pane">
+            <wtk-divider direction="vertical">
+              <div slot="primary" class="pane">
+                <wtk-http-viewer
+                  title="Request"
+                  mode="request"
+                  .scheme=${this.selectedEntry?.Metadata.Scheme ?? 'https'}
+                  .original=${this.selectedEntry?.OriginalRequest ?? ''}
+                  .edited=${this.selectedEntry?.EditedRequest ?? ''}
+                  .isEdited=${Boolean(
+                    this.selectedEntry?.Metadata.RequestEdited,
+                  )}
+                  .loading=${this.entryLoading}
+                ></wtk-http-viewer>
+              </div>
+              <div slot="secondary" class="pane">
+                <wtk-http-viewer
+                  title="Response"
+                  mode="response"
+                  .original=${this.selectedEntry?.OriginalResponse ?? ''}
+                  .edited=${this.selectedEntry?.EditedResponse ?? ''}
+                  .isEdited=${Boolean(
+                    this.selectedEntry?.Metadata.ResponseEdited,
+                  )}
+                  .loading=${this.entryLoading}
+                ></wtk-http-viewer>
+              </div>
+            </wtk-divider>
+          </div>
+        </wtk-divider>
+      </div>
+    `;
+  }
+}

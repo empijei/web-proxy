@@ -2,55 +2,202 @@
 package wapty
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
+	"path/filepath"
+	"sync"
+	"time"
 
 	"github.com/empijei/web-proxy/history"
 	l "github.com/empijei/web-proxy/log"
 	"github.com/empijei/web-proxy/proxy"
+	"github.com/empijei/web-proxy/ui"
+	"github.com/empijei/web-proxy/ui/api"
 )
 
-// Run runs a Wep Application Penetration Testing suite.
-func Run(ctx context.Context, certDir string) error {
-	cert, key, err := proxy.LoadCA(certDir)
+const (
+	// DefaultProxyAddr is the default listen address for the MITM proxy.
+	DefaultProxyAddr = "127.0.0.1:8989"
+	// DefaultUIAddr is the default listen address for the Web UI and API server.
+	DefaultUIAddr = "127.0.0.1:8080"
+
+	magicProxyHost    = "wapty"
+	readHeaderTimeout = 10 * time.Second
+	shutdownTimeout   = 5 * time.Second
+)
+
+// Config controls how Wapty runs.
+type Config struct {
+	// DataDir stores the CA certificate/key and SQLite history database.
+	DataDir string
+	// ProxyAddr is the listen address for the MITM HTTP/HTTPS proxy.
+	ProxyAddr string
+	// UIAddr is the listen address for the Web UI and sRPC API server.
+	UIAddr string
+	// DevUIDir, if non-empty, serves UI files from disk instead of embedded assets.
+	DevUIDir string
+}
+
+func (c Config) withDefaults() Config {
+	if c.ProxyAddr == "" {
+		c.ProxyAddr = DefaultProxyAddr
+	}
+	if c.UIAddr == "" {
+		c.UIAddr = DefaultUIAddr
+	}
+	return c
+}
+
+// Run runs the Wapty MITM proxy and Web UI/API server until ctx is canceled or a server fails.
+func Run(ctx context.Context, cfg Config) error {
+	cfg = cfg.withDefaults()
+
+	cert, key, err := loadOrCreateCA(cfg.DataDir)
 	if err != nil {
-		cert, key, err = proxy.GenerateCA()
-		if err != nil {
-			return fmt.Errorf("generate CA: %w", err)
-		}
-		if err := proxy.StoreCA(certDir, cert, key); err != nil {
-			return fmt.Errorf("store CA: %w", err)
-		}
-		l.Infof("Certificates generated")
+		return err
 	}
 	ca, err := proxy.ParseCA(cert, key)
 	if err != nil {
 		return fmt.Errorf("parse CA: %w", err)
 	}
-
-	l.Infof("Certificates available in %s", certDir)
+	l.Infof("Certificates available in %s", cfg.DataDir)
 
 	p, err := proxy.New(ca, "wapty:default")
 	if err != nil {
 		return fmt.Errorf("create proxy: %w", err)
 	}
-	r := history.NewRecorder()
-	p.Intercept(r.MiddleWare())
-	evts := r.Events()
-	go func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case e := <-evts:
-				fmt.Printf("%d: %s %s://%s%s -> %v %v", e.Metadata.ID,
-					e.Metadata.Method, e.Metadata.Scheme, e.Metadata.Host, e.Metadata.PathAndQuery, e.Metadata.StatusCode, e.Metadata.ContentType)
-			}
+
+	dbPath := filepath.Join(cfg.DataDir, "history.db")
+	db, err := history.OpenDB(ctx, dbPath)
+	if err != nil {
+		return fmt.Errorf("open history db: %w", err)
+	}
+	defer func() {
+		if err := db.Close(); err != nil {
+			l.Errorf("Close history db: %v", err)
 		}
 	}()
-	addr := "localhost:8989"
-	l.Infof("Proxy listening on %q", addr)
 
-	return fmt.Errorf("proxy listen: %w", http.ListenAndServe(addr, p.Handler())) //nolint: gosec // This is temporary
+	r, err := history.NewRecorder(ctx, db)
+	if err != nil {
+		return fmt.Errorf("create history recorder: %w", err)
+	}
+	defer r.Stop()
+
+	lastID, err := r.LastID(ctx)
+	if err != nil {
+		return fmt.Errorf("get last history ID: %w", err)
+	}
+	p.SetLastID(lastID)
+	p.Intercept(caDownloadMiddleware(cert), nil)
+	p.Intercept(r.MiddleWare())
+
+	uiMux := http.NewServeMux()
+	api.Setup(ctx, uiMux, r, cert)
+	uiMux.Handle("/", ui.StaticHandler(cfg.DevUIDir))
+
+	var lc net.ListenConfig
+	proxyLn, err := lc.Listen(ctx, "tcp", cfg.ProxyAddr)
+	if err != nil {
+		return fmt.Errorf("listen proxy %q: %w", cfg.ProxyAddr, err)
+	}
+	uiLn, err := lc.Listen(ctx, "tcp", cfg.UIAddr)
+	if err != nil {
+		_ = proxyLn.Close()
+		return fmt.Errorf("listen UI %q: %w", cfg.UIAddr, err)
+	}
+
+	proxySrv := &http.Server{
+		Handler:           p.Handler(),
+		ReadHeaderTimeout: readHeaderTimeout,
+	}
+	uiSrv := &http.Server{
+		Handler:           uiMux,
+		ReadHeaderTimeout: readHeaderTimeout,
+	}
+
+	l.Infof("Proxy listening on http://%s", proxyLn.Addr().String())
+	l.Infof("UI listening on http://%s", uiLn.Addr().String())
+	l.Infof("CA certificate available at http://%s%s (or http://%s%s via proxy)",
+		uiLn.Addr().String(), ui.CACertPath, magicProxyHost, ui.CACertPath)
+
+	return serveUntilCanceled(ctx, proxySrv, proxyLn, uiSrv, uiLn)
+}
+
+func loadOrCreateCA(dir string) (cert, key []byte, err error) {
+	cert, key, err = proxy.LoadCA(dir)
+	if err == nil {
+		return cert, key, nil
+	}
+	cert, key, err = proxy.GenerateCA()
+	if err != nil {
+		return nil, nil, fmt.Errorf("generate CA: %w", err)
+	}
+	if err := proxy.StoreCA(dir, cert, key); err != nil {
+		return nil, nil, fmt.Errorf("store CA: %w", err)
+	}
+	l.Infof("Certificates generated")
+	return cert, key, nil
+}
+
+func caDownloadMiddleware(caCertPEM []byte) proxy.RequestInterceptorMiddleWare {
+	return func(next proxy.RequestInterceptor) proxy.RequestInterceptor {
+		return func(rt *proxy.RoundTrip, req *http.Request) *http.Response {
+			if req.Method == http.MethodGet && req.Host == magicProxyHost && req.URL.Path == ui.CACertPath {
+				h := make(http.Header)
+				h.Set("Content-Type", "application/x-x509-ca-cert")
+				h.Set("Content-Disposition", `attachment; filename="wapty-ca.crt"`)
+				return &http.Response{
+					StatusCode:    http.StatusOK,
+					Status:        http.StatusText(http.StatusOK),
+					Proto:         "HTTP/1.1",
+					ProtoMajor:    1,
+					ProtoMinor:    1,
+					Header:        h,
+					Body:          io.NopCloser(bytes.NewReader(caCertPEM)),
+					ContentLength: int64(len(caCertPEM)),
+					Request:       req,
+				}
+			}
+			return next(rt, req)
+		}
+	}
+}
+
+func serveUntilCanceled(ctx context.Context, proxySrv *http.Server, proxyLn net.Listener, uiSrv *http.Server, uiLn net.Listener) error {
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	errCh := make(chan error, 2)
+	var wg sync.WaitGroup
+	start := func(name string, srv *http.Server, ln net.Listener) {
+		wg.Go(func() {
+			if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- fmt.Errorf("%s server: %w", name, err)
+				cancel()
+			}
+		})
+	}
+	start("proxy", proxySrv, proxyLn)
+	start("ui", uiSrv, uiLn)
+
+	<-runCtx.Done()
+
+	shutCtx, shutCancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	defer shutCancel()
+	_ = proxySrv.Shutdown(shutCtx)
+	_ = uiSrv.Shutdown(shutCtx)
+	wg.Wait()
+
+	select {
+	case err := <-errCh:
+		return err
+	default:
+		return nil
+	}
 }

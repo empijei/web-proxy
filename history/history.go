@@ -3,6 +3,8 @@ package history
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httputil"
@@ -11,9 +13,16 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/empijei/web-proxy/history/internal/historydb"
 	l "github.com/empijei/web-proxy/log"
 	"github.com/empijei/web-proxy/proxy"
 	"github.com/empijei/web-proxy/ui"
+)
+
+const (
+	getUntilPageSize   = 256
+	defaultSearchLimit = 200
+	maxSearchLimit     = 1000
 )
 
 // Entry is an entry in the history.
@@ -37,29 +46,63 @@ func (e *Entry) OriginalResponse() string { return e.originalResponse }
 // EditedResponse returns the string representation of the modified response, if any.
 func (e *Entry) EditedResponse() string { return e.editedResponse }
 
+func entryFromDB(row historydb.HistoryEntry) Entry {
+	return Entry{
+		Metadata: ui.HistoryMetadataResponse{
+			ID:             ui.RoundTripID(row.ID), //nolint:gosec // IDs are non-negative.
+			Scheme:         row.Scheme,
+			Host:           row.Host,
+			Method:         row.Method,
+			PathAndQuery:   row.PathAndQuery,
+			StatusCode:     int(row.StatusCode),
+			ContentType:    row.ContentType,
+			StartedAt:      row.StartedAt,
+			ProxyName:      row.ProxyName,
+			RequestEdited:  row.RequestEdited,
+			ResponseEdited: row.ResponseEdited,
+		},
+		originalRequest:  row.OriginalRequest,
+		editedRequest:    row.EditedRequest,
+		originalResponse: row.OriginalResponse,
+		editedResponse:   row.EditedResponse,
+	}
+}
+
 func overViewString(to ui.HistoryMetadataResponse) string {
 	return fmt.Sprintf("%s %s://%s", to.Method, to.Scheme, path.Join(to.Host, to.PathAndQuery))
 }
 
-// Recorder allows to record proxy history.
+// Recorder allows to record proxy history backed by SQLite.
 type Recorder struct {
 	now   func() time.Time
 	close chan struct{}
 
-	mu    sync.RWMutex
-	state []*Entry
+	queries *historydb.Queries
 
+	mu           sync.RWMutex
 	generateEvts atomic.Bool
 	evt          chan Entry
 }
 
-// NewRecorder constructs a new recorder.
-func NewRecorder() *Recorder {
-	return &Recorder{
-		now:   time.Now,
-		close: make(chan struct{}),
-		state: []*Entry{},
+// NewRecorder constructs a new recorder backed by db and initializes the schema if needed.
+func NewRecorder(ctx context.Context, db *sql.DB) (*Recorder, error) {
+	if _, err := db.ExecContext(ctx, historydb.Schema); err != nil {
+		return nil, fmt.Errorf("init history schema: %w", err)
 	}
+	return &Recorder{
+		now:     time.Now,
+		close:   make(chan struct{}),
+		queries: historydb.New(db),
+	}, nil
+}
+
+// LastID returns the highest recorded RoundTripID, or 0 if no entries exist.
+func (r *Recorder) LastID(ctx context.Context) (ui.RoundTripID, error) {
+	maxID, err := r.queries.GetMaxID(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("get max history ID: %w", err)
+	}
+	return ui.RoundTripID(maxID), nil //nolint:gosec // IDs are non-negative.
 }
 
 // MiddleWare returns the middleware to use on a proxy Intercept.
@@ -68,38 +111,85 @@ func (r *Recorder) MiddleWare() (proxy.RequestInterceptorMiddleWare, proxy.Respo
 }
 
 // Get returns the specified entry.
-func (r *Recorder) Get(id ui.RoundTripID) (_ Entry, ok bool) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if id > ui.RoundTripID(len(r.state)) {
-		return Entry{}, false
+func (r *Recorder) Get(ctx context.Context, id ui.RoundTripID) (Entry, error) {
+	row, err := r.queries.GetEntry(ctx, int64(id)) //nolint:gosec // If we have more than maxint64 requests we have bigger issues.
+	if err != nil {
+		return Entry{}, fmt.Errorf("get history entry %d: %w", id, err)
 	}
-	return *r.state[id], true
+	return entryFromDB(row), nil
 }
 
-// GetAll returns the entire state, sorted.
-func (r *Recorder) GetAll() []Entry {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.unsafeGetAll()
+// GetAll returns the entire state, sorted by ID.
+func (r *Recorder) GetAll(ctx context.Context) ([]Entry, error) {
+	rows, err := r.queries.ListEntries(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list history entries: %w", err)
+	}
+	ret := make([]Entry, len(rows))
+	for i, row := range rows {
+		ret[i] = entryFromDB(row)
+	}
+	return ret, nil
 }
 
-// unsafeGetAll must be called while holding r.mu.
-func (r *Recorder) unsafeGetAll() []Entry {
-	ret := make([]Entry, 0, len(r.state))
-	for _, e := range r.state {
-		if e == nil {
-			continue
+// Search returns history metadata matching the provided filters, sorted by ID.
+func (r *Recorder) Search(ctx context.Context, req ui.HistorySearchRequest) (ui.HistorySearchResponse, error) {
+	limit := req.Limit
+	if limit <= 0 {
+		limit = defaultSearchLimit
+	}
+	if limit > maxSearchLimit {
+		limit = maxSearchLimit
+	}
+	rows, err := r.queries.SearchMetadata(ctx, historydb.SearchMetadataParams{
+		AfterID:     int64(req.AfterID), //nolint:gosec // If we have more than maxint64 requests we have bigger issues.
+		Host:        req.Host,
+		Method:      req.Method,
+		StatusMin:   int64(req.StatusMin),
+		StatusMax:   int64(req.StatusMax),
+		ContentType: req.ContentType,
+		Query:       req.Query,
+		PageSize:    int64(limit) + 1,
+	})
+	if err != nil {
+		return ui.HistorySearchResponse{}, fmt.Errorf("search history entries: %w", err)
+	}
+	hasMore := len(rows) > limit
+	if hasMore {
+		rows = rows[:limit]
+	}
+	entries := make([]ui.HistoryMetadataResponse, len(rows))
+	for i, row := range rows {
+		entries[i] = ui.HistoryMetadataResponse{
+			ID:             ui.RoundTripID(row.ID), //nolint:gosec // IDs are non-negative.
+			Scheme:         row.Scheme,
+			Host:           row.Host,
+			Method:         row.Method,
+			PathAndQuery:   row.PathAndQuery,
+			StatusCode:     int(row.StatusCode),
+			ContentType:    row.ContentType,
+			StartedAt:      row.StartedAt,
+			ProxyName:      row.ProxyName,
+			RequestEdited:  row.RequestEdited,
+			ResponseEdited: row.ResponseEdited,
 		}
-		ret = append(ret, *e)
 	}
-	return ret
+	return ui.HistorySearchResponse{
+		Entries: entries,
+		HasMore: hasMore,
+	}, nil
 }
 
-// unsafeGetAll must be called while holding r.mu.
+// unsafeGetUntilLast must be called while holding r.mu.
 func (r *Recorder) unsafeGetUntilLast(ctx context.Context) <-chan Entry {
-	last := ui.RoundTripID(len(r.state))
-	return r.GetUntil(ctx, last)
+	maxID, err := r.queries.GetMaxID(ctx)
+	if err != nil {
+		l.Errorf("Cannot get max history ID: %v", err)
+		ch := make(chan Entry)
+		close(ch)
+		return ch
+	}
+	return r.GetUntil(ctx, ui.RoundTripID(maxID)+1) //nolint:gosec // IDs are non-negative.
 }
 
 // GetUntil returns the entire state, up until the given roundtrip, excluded.
@@ -107,17 +197,33 @@ func (r *Recorder) GetUntil(ctx context.Context, until ui.RoundTripID) <-chan En
 	ret := make(chan Entry)
 	go func() {
 		defer close(ret)
-		for i := range until {
-			r.mu.RLock()
-			e := r.state[i]
-			r.mu.RUnlock()
-			if e == nil {
-				continue
-			}
-			select {
-			case <-ctx.Done():
+		var afterID int64
+		untilID := int64(until) //nolint:gosec // If we have more than maxint64 requests we have bigger issues.
+		for {
+			rows, err := r.queries.ListEntriesRange(ctx, historydb.ListEntriesRangeParams{
+				AfterID:  afterID,
+				UntilID:  untilID,
+				PageSize: getUntilPageSize,
+			})
+			if err != nil {
+				if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+					l.Errorf("Cannot list history entries: %v", err)
+				}
 				return
-			case ret <- *e:
+			}
+			if len(rows) == 0 {
+				return
+			}
+			for _, row := range rows {
+				afterID = row.ID
+				select {
+				case <-ctx.Done():
+					return
+				case ret <- entryFromDB(row):
+				}
+			}
+			if len(rows) < getUntilPageSize {
+				return
 			}
 		}
 	}()
@@ -143,36 +249,41 @@ func (r *Recorder) Stop() {
 
 func (r *Recorder) onReq(ri proxy.RequestInterceptor) proxy.RequestInterceptor {
 	return func(rt *proxy.RoundTrip, req *http.Request) *http.Response {
+		ctx := context.WithoutCancel(req.Context())
 		var qs string
 		if req.URL.RawQuery != "" {
 			qs = "?"
 		}
-		e := &Entry{
-			Metadata: ui.HistoryMetadataResponse{
-				ID:           rt.ID,
-				Scheme:       req.URL.Scheme,
-				Host:         req.Host,
-				Method:       req.Method,
-				PathAndQuery: req.URL.Path + qs + req.URL.RawQuery,
-				StartedAt:    r.now(),
-				ProxyName:    rt.ProxyName,
-			},
+		meta := ui.HistoryMetadataResponse{
+			ID:           rt.ID,
+			Scheme:       req.URL.Scheme,
+			Host:         req.Host,
+			Method:       req.Method,
+			PathAndQuery: req.URL.Path + qs + req.URL.RawQuery,
+			StartedAt:    r.now(),
+			ProxyName:    rt.ProxyName,
 		}
 		buf, err := httputil.DumpRequest(req, true)
 		if err != nil {
 			buf = nil
-			l.Errorf("Cannot dump request: %q: %v", overViewString(e.Metadata), err)
+			l.Errorf("Cannot dump request: %q: %v", overViewString(meta), err)
 		}
-		e.originalRequest = string(buf)
 
-		{
-			r.mu.Lock()
-			if delta := int(rt.ID) - len(r.state); delta >= 0 { //nolint: gosec // If we have more than maxint requests we have bigger issues.
-				// Grow the storage.
-				r.state = append(r.state, make([]*Entry, delta+1)...)
-			}
-			r.state[rt.ID] = e
-			r.mu.Unlock()
+		id := int64(rt.ID) //nolint:gosec // If we have more than maxint64 requests we have bigger issues.
+		r.mu.Lock()
+		err = r.queries.InsertRequest(ctx, historydb.InsertRequestParams{
+			ID:              id,
+			Scheme:          meta.Scheme,
+			Host:            meta.Host,
+			Method:          meta.Method,
+			PathAndQuery:    meta.PathAndQuery,
+			StartedAt:       meta.StartedAt,
+			ProxyName:       meta.ProxyName,
+			OriginalRequest: string(buf),
+		})
+		r.mu.Unlock()
+		if err != nil {
+			l.Errorf("Cannot store request: %q: %v", overViewString(meta), err)
 		}
 
 		resp := ri(rt, req)
@@ -184,13 +295,16 @@ func (r *Recorder) onReq(ri proxy.RequestInterceptor) proxy.RequestInterceptor {
 		buf, err = httputil.DumpRequest(req, true)
 		if err != nil {
 			buf = nil
-			l.Errorf("Cannot dump modified request: %q: %v", overViewString(e.Metadata), err)
+			l.Errorf("Cannot dump modified request: %q: %v", overViewString(meta), err)
 		}
-		{
-			r.mu.Lock()
-			e.Metadata.RequestEdited = true
-			e.editedRequest = string(buf)
-			r.mu.Unlock()
+		r.mu.Lock()
+		err = r.queries.UpdateEditedRequest(ctx, historydb.UpdateEditedRequestParams{
+			EditedRequest: string(buf),
+			ID:            id,
+		})
+		r.mu.Unlock()
+		if err != nil {
+			l.Errorf("Cannot store modified request: %q: %v", overViewString(meta), err)
 		}
 		return resp
 	}
@@ -198,23 +312,39 @@ func (r *Recorder) onReq(ri proxy.RequestInterceptor) proxy.RequestInterceptor {
 
 func (r *Recorder) onResp(ri proxy.ResponseInterceptor) proxy.ResponseInterceptor {
 	return func(rt *proxy.RoundTrip, resp *http.Response) {
-		buf, err := httputil.DumpResponse(resp, true)
+		ctx := context.Background()
+		if resp.Request != nil {
+			ctx = context.WithoutCancel(resp.Request.Context())
+		}
 
-		r.mu.Lock()
-		e := r.state[rt.ID]
-		e.Metadata.StatusCode = resp.StatusCode
-		e.Metadata.ContentType = resp.Header.Get("Content-Type")
+		buf, err := httputil.DumpResponse(resp, true)
 		if err != nil {
 			buf = nil
-			l.Errorf("Cannot dump response: %q: %v", overViewString(e.Metadata), err)
+			l.Errorf("Cannot dump response for roundtrip %d: %v", rt.ID, err)
 		}
-		e.originalResponse = string(buf)
+
+		id := int64(rt.ID) //nolint:gosec // If we have more than maxint64 requests we have bigger issues.
+		r.mu.Lock()
+		err = r.queries.UpdateResponse(ctx, historydb.UpdateResponseParams{
+			StatusCode:       int64(resp.StatusCode),
+			ContentType:      resp.Header.Get("Content-Type"),
+			OriginalResponse: string(buf),
+			ID:               id,
+		})
 		r.mu.Unlock()
+		if err != nil {
+			l.Errorf("Cannot store response for roundtrip %d: %v", rt.ID, err)
+		}
 
 		if r.generateEvts.Load() {
 			defer func() {
+				row, err := r.queries.GetEntry(ctx, id)
+				if err != nil {
+					l.Errorf("Cannot load recorded history entry %d: %v", rt.ID, err)
+					return
+				}
 				select {
-				case r.evt <- *e:
+				case r.evt <- entryFromDB(row):
 				case <-r.close:
 				}
 			}()
@@ -228,12 +358,17 @@ func (r *Recorder) onResp(ri proxy.ResponseInterceptor) proxy.ResponseIntercepto
 		buf, err = httputil.DumpResponse(resp, true)
 		if err != nil {
 			buf = nil
-			l.Errorf("Cannot dump modified response: %q: %v", overViewString(e.Metadata), err)
+			l.Errorf("Cannot dump modified response for roundtrip %d: %v", rt.ID, err)
 		}
 
 		r.mu.Lock()
-		e.Metadata.ResponseEdited = true
-		e.editedResponse = string(buf)
+		err = r.queries.UpdateEditedResponse(ctx, historydb.UpdateEditedResponseParams{
+			EditedResponse: string(buf),
+			ID:             id,
+		})
 		r.mu.Unlock()
+		if err != nil {
+			l.Errorf("Cannot store modified response for roundtrip %d: %v", rt.ID, err)
+		}
 	}
 }
