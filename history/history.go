@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"path"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -72,6 +73,10 @@ func overViewString(to ui.HistoryMetadataResponse) string {
 	return fmt.Sprintf("%s %s://%s", to.Method, to.Scheme, path.Join(to.Host, to.PathAndQuery))
 }
 
+type skipRecordKeyType struct{}
+
+var skipRecordKey = proxy.RoundTripKey[skipRecordKeyType, bool]{}
+
 // Recorder allows to record proxy history backed by SQLite.
 type Recorder struct {
 	now   func() time.Time
@@ -79,9 +84,19 @@ type Recorder struct {
 
 	queries *historydb.Queries
 
-	mu           sync.RWMutex
-	generateEvts atomic.Bool
-	evt          chan Entry
+	mu                sync.RWMutex
+	scopeCheck        func(scheme, host, reqPath string) bool
+	recordInScopeOnly func() bool
+	generateEvts      atomic.Bool
+	evt               chan Entry
+}
+
+// SetScope configures an optional scope checker and record-in-scope-only predicate.
+func (r *Recorder) SetScope(check func(scheme, host, reqPath string) bool, recordInScopeOnly func() bool) {
+	r.mu.Lock()
+	r.scopeCheck = check
+	r.recordInScopeOnly = recordInScopeOnly
+	r.mu.Unlock()
 }
 
 // NewRecorder constructs a new recorder backed by db and initializes the schema if needed.
@@ -141,38 +156,65 @@ func (r *Recorder) Search(ctx context.Context, req ui.HistorySearchRequest) (ui.
 	if limit > maxSearchLimit {
 		limit = maxSearchLimit
 	}
-	rows, err := r.queries.SearchMetadata(ctx, historydb.SearchMetadataParams{
-		AfterID:     int64(req.AfterID), //nolint:gosec // If we have more than maxint64 requests we have bigger issues.
-		Host:        req.Host,
-		Method:      req.Method,
-		StatusMin:   int64(req.StatusMin),
-		StatusMax:   int64(req.StatusMax),
-		ContentType: req.ContentType,
-		Query:       req.Query,
-		PageSize:    int64(limit) + 1,
-	})
-	if err != nil {
-		return ui.HistorySearchResponse{}, fmt.Errorf("search history entries: %w", err)
-	}
-	hasMore := len(rows) > limit
-	if hasMore {
-		rows = rows[:limit]
-	}
-	entries := make([]ui.HistoryMetadataResponse, len(rows))
-	for i, row := range rows {
-		entries[i] = ui.HistoryMetadataResponse{
-			ID:             ui.RoundTripID(row.ID), //nolint:gosec // IDs are non-negative.
-			Scheme:         row.Scheme,
-			Host:           row.Host,
-			Method:         row.Method,
-			PathAndQuery:   row.PathAndQuery,
-			StatusCode:     int(row.StatusCode),
-			ContentType:    row.ContentType,
-			StartedAt:      row.StartedAt,
-			ProxyName:      row.ProxyName,
-			RequestEdited:  row.RequestEdited,
-			ResponseEdited: row.ResponseEdited,
+
+	r.mu.RLock()
+	scopeCheck := r.scopeCheck
+	r.mu.RUnlock()
+	filterScope := req.InScopeOnly && scopeCheck != nil
+
+	afterID := int64(req.AfterID) //nolint:gosec // If we have more than maxint64 requests we have bigger issues.
+	var entries []ui.HistoryMetadataResponse
+	hasMore := false
+
+	for {
+		rows, err := r.queries.SearchMetadata(ctx, historydb.SearchMetadataParams{
+			AfterID:     afterID,
+			Host:        req.Host,
+			Method:      req.Method,
+			StatusMin:   int64(req.StatusMin),
+			StatusMax:   int64(req.StatusMax),
+			ContentType: req.ContentType,
+			Query:       req.Query,
+			PageSize:    int64(limit) + 1,
+		})
+		if err != nil {
+			return ui.HistorySearchResponse{}, fmt.Errorf("search history entries: %w", err)
 		}
+		if len(rows) == 0 {
+			break
+		}
+		for _, row := range rows {
+			afterID = row.ID
+			if filterScope {
+				reqPath, _, _ := strings.Cut(row.PathAndQuery, "?")
+				if !scopeCheck(row.Scheme, row.Host, reqPath) {
+					continue
+				}
+			}
+			if len(entries) == limit {
+				hasMore = true
+				break
+			}
+			entries = append(entries, ui.HistoryMetadataResponse{
+				ID:             ui.RoundTripID(row.ID), //nolint:gosec // IDs are non-negative.
+				Scheme:         row.Scheme,
+				Host:           row.Host,
+				Method:         row.Method,
+				PathAndQuery:   row.PathAndQuery,
+				StatusCode:     int(row.StatusCode),
+				ContentType:    row.ContentType,
+				StartedAt:      row.StartedAt,
+				ProxyName:      row.ProxyName,
+				RequestEdited:  row.RequestEdited,
+				ResponseEdited: row.ResponseEdited,
+			})
+		}
+		if hasMore || len(rows) <= limit {
+			break
+		}
+	}
+	if entries == nil {
+		entries = []ui.HistoryMetadataResponse{}
 	}
 	return ui.HistorySearchResponse{
 		Entries: entries,
@@ -249,6 +291,21 @@ func (r *Recorder) Stop() {
 
 func (r *Recorder) onReq(ri proxy.RequestInterceptor) proxy.RequestInterceptor {
 	return func(rt *proxy.RoundTrip, req *http.Request) *http.Response {
+		r.mu.RLock()
+		scopeCheck := r.scopeCheck
+		recordInScopeOnly := r.recordInScopeOnly
+		r.mu.RUnlock()
+		if recordInScopeOnly != nil && recordInScopeOnly() && scopeCheck != nil {
+			host := req.Host
+			if host == "" {
+				host = req.URL.Host
+			}
+			if !scopeCheck(req.URL.Scheme, host, req.URL.Path) {
+				skipRecordKey.Set(rt, true)
+				return ri(rt, req)
+			}
+		}
+
 		ctx := context.WithoutCancel(req.Context())
 		var qs string
 		if req.URL.RawQuery != "" {
@@ -312,6 +369,11 @@ func (r *Recorder) onReq(ri proxy.RequestInterceptor) proxy.RequestInterceptor {
 
 func (r *Recorder) onResp(ri proxy.ResponseInterceptor) proxy.ResponseInterceptor {
 	return func(rt *proxy.RoundTrip, resp *http.Response) {
+		if skip, _ := skipRecordKey.Get(rt); skip {
+			ri(rt, resp)
+			return
+		}
+
 		ctx := context.Background()
 		if resp.Request != nil {
 			ctx = context.WithoutCancel(resp.Request.Context())

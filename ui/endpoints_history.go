@@ -86,6 +86,7 @@ type (
 		StatusMax   int
 		ContentType string
 		Query       string
+		InScopeOnly bool
 		AfterID     RoundTripID
 		Limit       int
 	}

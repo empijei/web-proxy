@@ -14,8 +14,10 @@ import (
 	"time"
 
 	"github.com/empijei/web-proxy/history"
+	"github.com/empijei/web-proxy/intercept"
 	l "github.com/empijei/web-proxy/log"
 	"github.com/empijei/web-proxy/proxy"
+	"github.com/empijei/web-proxy/scope"
 	"github.com/empijei/web-proxy/ui"
 	"github.com/empijei/web-proxy/ui/api"
 )
@@ -83,11 +85,19 @@ func Run(ctx context.Context, cfg Config) error {
 		}
 	}()
 
+	sm, err := scope.NewManager(ctx, db)
+	if err != nil {
+		return fmt.Errorf("create scope manager: %w", err)
+	}
+	ie := intercept.NewEngine(sm.InScope)
+	defer ie.Stop()
+
 	r, err := history.NewRecorder(ctx, db)
 	if err != nil {
 		return fmt.Errorf("create history recorder: %w", err)
 	}
 	defer r.Stop()
+	r.SetScope(sm.InScope, sm.RecordInScopeOnly)
 
 	lastID, err := r.LastID(ctx)
 	if err != nil {
@@ -95,10 +105,11 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	p.SetLastID(lastID)
 	p.Intercept(caDownloadMiddleware(cert), nil)
+	p.Intercept(ie.MiddleWare())
 	p.Intercept(r.MiddleWare())
 
 	uiMux := http.NewServeMux()
-	api.Setup(ctx, uiMux, r, cert)
+	api.Setup(ctx, uiMux, r, sm, ie, cert)
 	uiMux.Handle("/", ui.StaticHandler(cfg.DevUIDir))
 
 	var lc net.ListenConfig
@@ -112,13 +123,18 @@ func Run(ctx context.Context, cfg Config) error {
 		return fmt.Errorf("listen UI %q: %w", cfg.UIAddr, err)
 	}
 
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	proxySrv := &http.Server{
 		Handler:           p.Handler(),
 		ReadHeaderTimeout: readHeaderTimeout,
+		BaseContext:       func(net.Listener) context.Context { return runCtx },
 	}
 	uiSrv := &http.Server{
 		Handler:           uiMux,
 		ReadHeaderTimeout: readHeaderTimeout,
+		BaseContext:       func(net.Listener) context.Context { return runCtx },
 	}
 
 	l.Infof("Proxy listening on http://%s", proxyLn.Addr().String())
@@ -126,7 +142,7 @@ func Run(ctx context.Context, cfg Config) error {
 	l.Infof("CA certificate available at http://%s%s (or http://%s%s via proxy)",
 		uiLn.Addr().String(), ui.CACertPath, magicProxyHost, ui.CACertPath)
 
-	return serveUntilCanceled(ctx, proxySrv, proxyLn, uiSrv, uiLn)
+	return serveUntilCanceled(runCtx, cancel, proxySrv, proxyLn, uiSrv, uiLn)
 }
 
 func loadOrCreateCA(dir string) (cert, key []byte, err error) {
@@ -169,10 +185,7 @@ func caDownloadMiddleware(caCertPEM []byte) proxy.RequestInterceptorMiddleWare {
 	}
 }
 
-func serveUntilCanceled(ctx context.Context, proxySrv *http.Server, proxyLn net.Listener, uiSrv *http.Server, uiLn net.Listener) error {
-	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
+func serveUntilCanceled(runCtx context.Context, cancel context.CancelFunc, proxySrv *http.Server, proxyLn net.Listener, uiSrv *http.Server, uiLn net.Listener) error {
 	errCh := make(chan error, 2)
 	var wg sync.WaitGroup
 	start := func(name string, srv *http.Server, ln net.Listener) {
@@ -188,7 +201,7 @@ func serveUntilCanceled(ctx context.Context, proxySrv *http.Server, proxyLn net.
 
 	<-runCtx.Done()
 
-	shutCtx, shutCancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	shutCtx, shutCancel := context.WithTimeout(context.WithoutCancel(runCtx), shutdownTimeout)
 	defer shutCancel()
 	_ = proxySrv.Shutdown(shutCtx)
 	_ = uiSrv.Shutdown(shutCtx)

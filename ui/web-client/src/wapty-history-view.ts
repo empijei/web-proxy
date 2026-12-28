@@ -16,6 +16,7 @@ import {
   fetchHistoryEntry,
   searchHistory,
 } from './model/history-api.js';
+import { ScopeRule, isInScope } from './model/scope-api.js';
 
 const TABLE_HEADERS: Header[] = [
   { Key: 'ID', Label: '#', Width: 64 },
@@ -67,6 +68,8 @@ function toTableRow(m: HistoryMetadataResponse): RowData {
 export class WaptyHistoryView extends LitElement {
   @property({ type: Boolean }) autoConnect = true;
 
+  @property({ attribute: false }) scopeRules: ScopeRule[] = [];
+
   @state() private liveEntries: HistoryMetadataResponse[] = [];
 
   @state() private searchResults: HistoryMetadataResponse[] | null = null;
@@ -84,6 +87,8 @@ export class WaptyHistoryView extends LitElement {
   @state() private statusFilter = '';
 
   @state() private queryFilter = '';
+
+  @state() private inScopeOnly = false;
 
   @state() private selectedId: number | null = null;
 
@@ -143,6 +148,14 @@ export class WaptyHistoryView extends LitElement {
     }
     .filter-bar button:hover {
       filter: brightness(0.95);
+    }
+    .filter-bar label.check {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 13px;
+      color: #243b53;
+      user-select: none;
     }
     .status-pill {
       margin-left: auto;
@@ -225,6 +238,12 @@ export class WaptyHistoryView extends LitElement {
 
     return this.liveEntries
       .filter(m => {
+        if (
+          this.inScopeOnly &&
+          !isInScope(this.scopeRules, m.Scheme, m.Host, m.PathAndQuery)
+        ) {
+          return false;
+        }
         if (host && !m.Host.toLowerCase().includes(host)) return false;
         if (method && m.Method.toUpperCase() !== method) return false;
         if (min > 0 && m.StatusCode < min) return false;
@@ -241,7 +260,8 @@ export class WaptyHistoryView extends LitElement {
       hasServerQuery ||
       this.hostFilter.trim() !== '' ||
       this.methodFilter !== '' ||
-      this.statusFilter !== '';
+      this.statusFilter !== '' ||
+      this.inScopeOnly;
 
     if (!hasAnyFilter) {
       this.searchResults = null;
@@ -257,6 +277,7 @@ export class WaptyHistoryView extends LitElement {
       StatusMin: min,
       StatusMax: max,
       Query: this.queryFilter.trim(),
+      InScopeOnly: this.inScopeOnly,
       Limit: 500,
     };
 
@@ -279,6 +300,7 @@ export class WaptyHistoryView extends LitElement {
     this.methodFilter = '';
     this.statusFilter = '';
     this.queryFilter = '';
+    this.inScopeOnly = false;
     this.searchResults = null;
     this.searchHasMore = false;
     this.searchError = '';
@@ -365,6 +387,19 @@ export class WaptyHistoryView extends LitElement {
             g => html`<option value="${g.value}">${g.label}</option>`,
           )}
         </select>
+        <label class="check">
+          <input
+            type="checkbox"
+            .checked=${this.inScopeOnly}
+            @change=${(e: Event) => {
+              this.inScopeOnly = (e.target as HTMLInputElement).checked;
+              if (this.searchResults !== null) {
+                void this._runSearch();
+              }
+            }}
+          />
+          In-scope only
+        </label>
         <button type="submit" class="primary" ?disabled=${this.searching}>
           ${this.searching ? 'Searching...' : 'Search'}
         </button>

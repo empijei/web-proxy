@@ -47,18 +47,18 @@ Incremental, workable MVPs to evolve **Wapty** into a minimal Burp Suite replace
 **Outcome**: Define target scope and intercept, inspect, edit, forward, or drop live requests and responses in flight.
 
 ### Backend (`scope/`, `intercept/`, `history/`, `ui/`)
-- [ ] Add SQLite table (`sqlc`) and `srpc` CRUD endpoints for **Target Scope** rules (include/exclude patterns by scheme, host regex/glob, path prefix).
-- [ ] Implement `intercept/` package as a `proxy` request/response middleware:
-  - [ ] Global intercept on/off toggle + conditional breakpoint rules (in-scope only, host/path/method/content-type match, request and/or response phase).
-  - [ ] Pending queue holding intercepted roundtrips until resolved (`Forward`, `ForwardEdited`, `Drop`, or `ForwardAll` when intercept is turned off), cancelling cleanly if the client disconnects.
-  - [ ] Parse edited raw HTTP (`http.ReadRequest` / `http.ReadResponse`), fix `Content-Length` automatically unless disabled, and set `rt.RequestEdited` / `rt.ResponseEdited` so `history` records both original and modified payloads.
-  - [ ] Expose `srpc` endpoints: SSE stream of pending intercepted items + JSON procedures to toggle intercept, resolve items, and manage breakpoint rules.
-- [ ] Add optional "Record in-scope only" setting so noisy background browser traffic can be ignored.
+- [x] Add SQLite table (`sqlc`) and `srpc` CRUD endpoints for **Target Scope** rules (include/exclude patterns by scheme, host regex/glob, path prefix).
+- [x] Implement `intercept/` package as a `proxy` request/response middleware:
+  - [x] Global intercept on/off toggle + conditional breakpoint rules (in-scope only, host/path/method/content-type match, request and/or response phase).
+  - [x] Pending queue holding intercepted roundtrips until resolved (`Forward`, `ForwardEdited`, `Drop`, or `ForwardAll` when intercept is turned off), cancelling cleanly if the client disconnects.
+  - [x] Parse edited raw HTTP (`http.ReadRequest` / `http.ReadResponse`), fix `Content-Length` automatically unless disabled, and set `rt.RequestEdited` / `rt.ResponseEdited` so `history` records both original and modified payloads.
+  - [x] Expose `srpc` endpoints: SSE stream of pending intercepted items + JSON procedures to toggle intercept, resolve items, and manage breakpoint rules.
+- [x] Add optional "Record in-scope only" setting so noisy background browser traffic can be ignored.
 
 ### Frontend (`ui/web-client/`)
-- [ ] Create `wtk-http-editor` component (monospace editable raw HTTP view with dirty indicator, quick header/body helpers, and keyboard shortcuts for Forward/Drop).
-- [ ] Add **Proxy → Intercept** tab: On/Off toggle with live pending-count badge, pending queue selector, `wtk-http-editor`, and Forward / Drop / Forward All controls.
-- [ ] Add **Target → Scope** tab and an "In-scope only" toggle in the HTTP History filter bar.
+- [x] Create `wtk-http-editor` component (monospace editable raw HTTP view with dirty indicator, quick header/body helpers, and keyboard shortcuts for Forward/Drop).
+- [x] Add **Proxy → Intercept** tab: On/Off toggle with live pending-count badge, pending queue selector, `wtk-http-editor`, and Forward / Drop / Forward All controls.
+- [x] Add **Target → Scope** tab and an "In-scope only" toggle in the HTTP History filter bar.
 
 ---
 

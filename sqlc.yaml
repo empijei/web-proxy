@@ -8,3 +8,11 @@ sql:
         package: "historydb"
         out: "history/internal/historydb"
         emit_empty_slices: true
+  - engine: "sqlite"
+    queries: "scope/internal/scopedb/queries.sql"
+    schema: "scope/internal/scopedb/schema.sql"
+    gen:
+      go:
+        package: "scopedb"
+        out: "scope/internal/scopedb"
+        emit_empty_slices: true

@@ -5,6 +5,7 @@ export type Renderer = () => TemplateResult;
 
 export interface TabData {
   label: string;
+  badge?: string | number;
   content: Renderer;
 }
 
@@ -12,6 +13,9 @@ export interface TabData {
 export class WTKTabs extends LitElement {
   @property({ attribute: false })
   tabs: TabData[] = [];
+
+  @property({ type: Boolean })
+  keepAlive = false;
 
   @state()
   private activeIndex = 0;
@@ -43,6 +47,9 @@ export class WTKTabs extends LitElement {
       transition: background 0.2s;
       font-weight: bold;
       color: #555;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
     }
 
     .tab-button:hover {
@@ -55,6 +62,15 @@ export class WTKTabs extends LitElement {
       border-bottom: 2px solid #000b0f;
     }
 
+    .tab-badge {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 10px;
+      background: #d32f2f;
+      color: #ffffff;
+    }
+
     .tab-content {
       flex: 1;
       min-height: 0;
@@ -62,6 +78,10 @@ export class WTKTabs extends LitElement {
       flex-direction: column;
       overflow: auto;
       animation: fadeIn 0.1s ease;
+    }
+
+    .tab-content[hidden] {
+      display: none;
     }
 
     @keyframes fadeIn {
@@ -87,17 +107,36 @@ export class WTKTabs extends LitElement {
               class="tab-button ${this.activeIndex === index ? 'active' : ''}"
               role="tab"
               aria-selected="${this.activeIndex === index}"
-              @click="${() => (this.activeIndex = index)}"
+              @click="${() => {
+                this.activeIndex = index;
+              }}"
             >
-              ${tab.label}
+              <span>${tab.label}</span>
+              ${tab.badge !== undefined && tab.badge !== '' && tab.badge !== 0
+                ? html`<span class="tab-badge">${tab.badge}</span>`
+                : ''}
             </button>
           `,
         )}
       </div>
 
-      <div class="tab-content" role="tabpanel">
-        ${this.tabs[this.activeIndex]?.content()}
-      </div>
+      ${this.keepAlive
+        ? this.tabs.map(
+            (tab, index) => html`
+              <div
+                class="tab-content"
+                role="tabpanel"
+                ?hidden=${this.activeIndex !== index}
+              >
+                ${tab.content()}
+              </div>
+            `,
+          )
+        : html`
+            <div class="tab-content" role="tabpanel">
+              ${this.tabs[this.activeIndex]?.content()}
+            </div>
+          `}
     `;
   }
 }

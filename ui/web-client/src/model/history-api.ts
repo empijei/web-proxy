@@ -41,6 +41,7 @@ export interface HistorySearchRequest {
   StatusMax?: number;
   ContentType?: string;
   Query?: string;
+  InScopeOnly?: boolean;
   AfterID?: number;
   Limit?: number;
 }
