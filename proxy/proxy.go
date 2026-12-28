@@ -57,10 +57,7 @@ func New(ca *tls.Certificate, name string) (*Proxy, error) {
 
 	customCaMitm := &goproxy.ConnectAction{Action: goproxy.ConnectMitm, TLSConfig: goproxy.TLSConfigFromCA(ca)}
 	p.gp.OnRequest().HandleConnect(
-		goproxy.FuncHttpsHandler(func(host string, gctx *goproxy.ProxyCtx) (*goproxy.ConnectAction, string) {
-			if gctx != nil && gctx.Req != nil && !p.checkProxyAuth(gctx.Req) {
-				return goproxy.RejectConnect, host
-			}
+		goproxy.FuncHttpsHandler(func(host string, _ *goproxy.ProxyCtx) (*goproxy.ConnectAction, string) {
 			if p.blocker.IsBlockedAuthority("https", host) {
 				return goproxy.RejectConnect, host
 			}

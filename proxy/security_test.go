@@ -2,6 +2,7 @@ package proxy_test
 
 import (
 	"bufio"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
@@ -49,7 +50,7 @@ func TestProxyStripsProxyAuthAndBlocksURLHostControlPlane(t *testing.T) {
 	}))
 	t.Cleanup(controlPlane.Close)
 
-	ca, _ := proxytesting.SetupCert(t)
+	ca, caPool := proxytesting.SetupCert(t)
 	p := a.Do(proxy.New(ca, "test:sec"))
 	p.SetProxyAuth("alice:s3cr3t")
 
@@ -66,7 +67,7 @@ func TestProxyStripsProxyAuthAndBlocksURLHostControlPlane(t *testing.T) {
 	_ = r407.Body.Close()
 	a.Is(http.StatusProxyAuthRequired, r407.StatusCode)
 
-	// With valid Proxy-Authorization, proxy allows request and strips credential before upstream.
+	// With valid Proxy-Authorization, proxy allows HTTP request and strips credential before upstream.
 	creds := base64.StdEncoding.EncodeToString([]byte("alice:s3cr3t"))
 	req := a.Do(http.NewRequestWithContext(t.Context(), http.MethodGet, upstream.URL+"/ping", nil))
 	req.Header.Set("Proxy-Authorization", "Basic "+creds)
@@ -74,6 +75,28 @@ func TestProxyStripsProxyAuthAndBlocksURLHostControlPlane(t *testing.T) {
 	_ = rOK.Body.Close()
 	a.Is(http.StatusOK, rOK.StatusCode)
 	a.Is("", seenProxyAuth)
+
+	// HTTPS CONNECT with valid Proxy-Authorization succeeds through MITM and strips credentials.
+	var seenHTTPSProxyAuth string
+	httpsUpstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenHTTPSProxyAuth = r.Header.Get("Proxy-Authorization")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("https-ok"))
+	}))
+	t.Cleanup(httpsUpstream.Close)
+
+	authProxyURL := a.Do(url.Parse(proxySrv.URL))
+	authProxyURL.User = url.UserPassword("alice", "s3cr3t")
+	httpsClient := &http.Client{
+		Transport: &http.Transport{
+			Proxy:           http.ProxyURL(authProxyURL),
+			TLSClientConfig: &tls.Config{RootCAs: caPool, MinVersion: tls.VersionTLS12},
+		},
+	}
+	rHTTPS := a.Do(httpsClient.Get(httpsUpstream.URL + "/secure"))
+	_ = rHTTPS.Body.Close()
+	a.Is(http.StatusOK, rHTTPS.StatusCode)
+	a.Is("", seenHTTPSProxyAuth)
 
 	// Raw wire-level request with spoofed Host header cannot bypass blocked control-plane target in Request-URI.
 	conn := a.Do(net.Dial("tcp", proxySrv.Listener.Addr().String()))

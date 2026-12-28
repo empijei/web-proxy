@@ -95,13 +95,14 @@ func TestSecurityHeadersCrossOriginProtection(t *testing.T) {
 	a.Is("same-origin", cross.Header.Get("Cross-Origin-Opener-Policy"))
 	a.Is("require-corp", cross.Header.Get("Cross-Origin-Embedder-Policy"))
 
-	// Same-origin browser POST must succeed.
+	// Same-origin browser POST must succeed and carry Cache-Control: no-store on /api/*.
 	same := doPost(map[string]string{
 		"Sec-Fetch-Site": "same-origin",
 		"Origin":         srv.URL,
 	})
 	defer func() { _ = same.Body.Close() }()
 	a.Is(http.StatusOK, same.StatusCode)
+	a.Is("no-store", same.Header.Get("Cache-Control"))
 
 	// Non-browser CLI / MCP client POST (no Sec-Fetch-Site / Origin) must succeed.
 	cli := doPost(nil)

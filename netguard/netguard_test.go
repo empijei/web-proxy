@@ -37,4 +37,16 @@ func TestBlockerHandlesAliasesIPv4MappedAndDefaultPorts(t *testing.T) {
 	a.Is(true, b.IsBlockedAuthority("http", "127.0.0.1"))
 	a.Is(true, b.IsBlockedAuthority("http", "localhost"))
 	a.Is(false, b.IsBlockedAuthority("https", "127.0.0.1"))
+
+	// Wildcard listener (0.0.0.0:8080) blocks every local host interface IP on port 8080.
+	b.Set("0.0.0.0:8080")
+	a.Is(true, b.IsBlockedIPPort(net.ParseIP("127.0.0.1"), "8080"))
+	ifAddrs, err := net.InterfaceAddrs()
+	a.No(err)
+	for _, addr := range ifAddrs {
+		if ipNet, ok := addr.(*net.IPNet); ok && ipNet.IP != nil {
+			a.Is(true, b.IsBlockedIPPort(ipNet.IP, "8080"))
+			a.Is(false, b.IsBlockedIPPort(ipNet.IP, "9090"))
+		}
+	}
 }

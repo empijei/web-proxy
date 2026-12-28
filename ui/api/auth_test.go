@@ -85,4 +85,32 @@ func TestWithAuthMiddleware(t *testing.T) {
 	_ = rThrottled.Body.Close()
 	a.Is(http.StatusTooManyRequests, rThrottled.StatusCode)
 	a.Is("60", rThrottled.Header.Get("Retry-After"))
+
+	// Even with a valid Bearer header on /api/*, the same throttled IP is rate-limited,
+	// whereas a headerless browser probe still gets 401 cleanly.
+	reqThrottledBearer := a.Do(http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+ui.SessionInfoPath, nil))
+	reqThrottledBearer.Header.Set("Authorization", "Bearer super-secret-token")
+	rBearer429 := a.Do(http.DefaultClient.Do(reqThrottledBearer))
+	_ = rBearer429.Body.Close()
+	a.Is(http.StatusTooManyRequests, rBearer429.StatusCode)
+
+	rNoAuth401 := a.Do(http.Get(srv.URL + ui.SessionInfoPath))
+	_ = rNoAuth401.Body.Close()
+	a.Is(http.StatusUnauthorized, rNoAuth401.StatusCode)
+
+	// Fresh server: brute-forcing Authorization: Bearer directly on /api/* also triggers 429.
+	srv2 := httptest.NewServer(api.WithAuth("super-secret-token", inner))
+	t.Cleanup(srv2.Close)
+	for range 10 {
+		rBadBearer := a.Do(http.NewRequestWithContext(t.Context(), http.MethodGet, srv2.URL+ui.SessionInfoPath, nil))
+		rBadBearer.Header.Set("Authorization", "Bearer guess")
+		resp := a.Do(http.DefaultClient.Do(rBadBearer))
+		_ = resp.Body.Close()
+		a.Is(http.StatusUnauthorized, resp.StatusCode)
+	}
+	rBlockedBearer := a.Do(http.NewRequestWithContext(t.Context(), http.MethodGet, srv2.URL+ui.SessionInfoPath, nil))
+	rBlockedBearer.Header.Set("Authorization", "Bearer super-secret-token")
+	resp429 := a.Do(http.DefaultClient.Do(rBlockedBearer))
+	_ = resp429.Body.Close()
+	a.Is(http.StatusTooManyRequests, resp429.StatusCode)
 }

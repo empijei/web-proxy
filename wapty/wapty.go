@@ -44,6 +44,7 @@ const (
 	readHeaderTimeout  = 10 * time.Second
 	idleTimeout        = 60 * time.Second
 	maxHeaderBytes     = 1 << 20
+	maxAPIBodyBytes    = 32 * 1024 * 1024
 	shutdownTimeout    = 5 * time.Second
 	defaultProjectName = "default"
 )
@@ -436,26 +437,7 @@ func Run(ctx context.Context, cfg Config) error {
 		}
 	})
 
-	var extraHosts []string
-	for part := range strings.SplitSeq(cfg.AllowedHosts, ",") {
-		if trimmed := strings.TrimSpace(part); trimmed != "" {
-			extraHosts = append(extraHosts, trimmed)
-		}
-	}
-
-	staticHandler := ui.StaticHandler(cfg.DevUIDir)
-	rootHandler := ui.HostGuard(uiLn.Addr().String(), extraHosts, ui.SecurityHeaders(api.WithAuth(cfg.AuthToken, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		path := r.URL.Path
-		if strings.HasPrefix(path, ui.APIPath+"/") || path == ui.APIPath || path == ui.MCPPath || path == ui.CACertPath {
-			if cur := hub.current(); cur != nil {
-				cur.apiMux.ServeHTTP(w, r)
-				return
-			}
-			http.Error(w, "wapty session unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		staticHandler.ServeHTTP(w, r)
-	}))))
+	rootHandler := buildUIHandler(cfg, uiLn.Addr().String(), hub)
 
 	proxySrv := &http.Server{
 		Handler:           p.Handler(),
@@ -479,6 +461,33 @@ func Run(ctx context.Context, cfg Config) error {
 		uiLn.Addr().String(), ui.CACertPath, magicProxyHost, ui.CACertPath)
 
 	return serveUntilCanceled(runCtx, cancel, proxySrv, proxyLn, uiSrv, uiLn)
+}
+
+func buildUIHandler(cfg Config, uiAddr string, hub *sessionHub) http.Handler {
+	var extraHosts []string
+	for part := range strings.SplitSeq(cfg.AllowedHosts, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			extraHosts = append(extraHosts, trimmed)
+		}
+	}
+	staticHandler := ui.StaticHandler(cfg.DevUIDir)
+	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		if strings.HasPrefix(path, ui.APIPath+"/") || path == ui.APIPath || path == ui.MCPPath || path == ui.CACertPath {
+			cur := hub.current()
+			if cur == nil {
+				http.Error(w, "wapty session unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			if r.Body != nil && path != ui.CACertPath {
+				r.Body = http.MaxBytesReader(w, r.Body, maxAPIBodyBytes)
+			}
+			cur.apiMux.ServeHTTP(w, r)
+			return
+		}
+		staticHandler.ServeHTTP(w, r)
+	})
+	return ui.HostGuard(uiAddr, extraHosts, ui.SecurityHeaders(api.WithAuth(cfg.AuthToken, inner)))
 }
 
 func loadOrCreateCA(dir string) (cert, key []byte, err error) {

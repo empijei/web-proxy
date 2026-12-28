@@ -98,6 +98,8 @@ export async function gzipCompressBase64(input: string): Promise<string> {
   return btoa(bin);
 }
 
+const MAX_DECODER_DECOMPRESSED_BYTES = 4 * 1024 * 1024;
+
 export async function gzipDecompressBase64(input: string): Promise<string> {
   if (typeof DecompressionStream === 'undefined') {
     throw new Error('DecompressionStream not supported in this browser');
@@ -110,7 +112,33 @@ export async function gzipDecompressBase64(input: string): Promise<string> {
   const stream = new Blob([bytes])
     .stream()
     .pipeThrough(new DecompressionStream('gzip'));
-  return new Response(stream).text();
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      // eslint-disable-next-line no-await-in-loop
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        if (total + value.byteLength > MAX_DECODER_DECOMPRESSED_BYTES) {
+          await reader.cancel();
+          throw new Error('Decompressed output exceeds 4 MiB limit');
+        }
+        chunks.push(value);
+        total += value.byteLength;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.length;
+  }
+  return new TextDecoder().decode(merged);
 }
 
 export function smartDecodeSelection(

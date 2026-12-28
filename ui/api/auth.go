@@ -127,9 +127,22 @@ func WithAuth(token string, next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		ip := clientIPKey(r.RemoteAddr)
+		attempted := strings.TrimSpace(r.Header.Get("Authorization")) != "" || hasAnySessionCookie(r)
+		if attempted && !limiter.allow(ip) {
+			w.Header().Set("Retry-After", "60")
+			http.Error(w, "too many failed authentication attempts; try again later", http.StatusTooManyRequests)
+			return
+		}
 		if hasValidBearer(r, wantToken) || hasValidSessionCookie(r, wantCookie) {
+			if attempted {
+				limiter.reset(ip)
+			}
 			next.ServeHTTP(w, r)
 			return
+		}
+		if attempted {
+			limiter.recordFailure(ip)
 		}
 		w.Header().Set("WWW-Authenticate", `Bearer realm="wapty"`)
 		http.Error(w, "unauthorized: valid bearer token or session cookie required", http.StatusUnauthorized)
@@ -214,6 +227,11 @@ func extractBearerHeader(r *http.Request) string {
 func hasValidBearer(r *http.Request, wantToken []byte) bool {
 	got := extractBearerHeader(r)
 	return len(got) > 0 && subtle.ConstantTimeCompare([]byte(got), wantToken) == 1
+}
+
+func hasAnySessionCookie(r *http.Request) bool {
+	c, err := r.Cookie(sessionCookieName)
+	return err == nil && c.Value != ""
 }
 
 func hasValidSessionCookie(r *http.Request, wantCookie []byte) bool {

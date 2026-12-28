@@ -98,6 +98,7 @@ func SecurityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		SetBaseSecurityHeaders(w.Header())
 		if isAPIOrMCPPath(r.URL.Path) {
+			w.Header().Set("Cache-Control", "no-store")
 			sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
 			if sfs == "cross-site" || sfs == "same-site" {
 				http.Error(w, "forbidden: cross-site API request blocked", http.StatusForbidden)

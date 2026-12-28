@@ -25,6 +25,7 @@ type Blocker struct {
 }
 
 // Set replaces the list of blocked host:port listener addresses.
+// When an address binds a wildcard IP (0.0.0.0 or ::), all local interface IPs on that port are also blocked.
 func (b *Blocker) Set(addrs ...string) {
 	parsed := make([]blockedTarget, 0, len(addrs))
 	for _, a := range addrs {
@@ -39,10 +40,41 @@ func (b *Blocker) Set(addrs ...string) {
 			ip:         ip,
 			isLoopback: isLoopbackOrUnspecifiedHost(h, ip),
 		})
+		if h == "" || (ip != nil && ip.IsUnspecified()) {
+			for _, localIP := range localInterfaceIPs() {
+				parsed = append(parsed, blockedTarget{
+					host:       localIP.String(),
+					port:       p,
+					ip:         localIP,
+					isLoopback: localIP.IsLoopback() || localIP.IsUnspecified(),
+				})
+			}
+		}
 	}
 	b.mu.Lock()
 	b.targets = parsed
 	b.mu.Unlock()
+}
+
+func localInterfaceIPs() []net.IP {
+	ifAddrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil
+	}
+	out := make([]net.IP, 0, len(ifAddrs))
+	for _, a := range ifAddrs {
+		var ip net.IP
+		switch v := a.(type) {
+		case *net.IPNet:
+			ip = v.IP
+		case *net.IPAddr:
+			ip = v.IP
+		}
+		if nip := normalizeIP(ip); nip != nil {
+			out = append(out, nip)
+		}
+	}
+	return out
 }
 
 func (b *Blocker) snapshot() []blockedTarget {
