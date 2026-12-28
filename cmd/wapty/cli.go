@@ -12,12 +12,43 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/empijei/srpc"
 	"github.com/empijei/web-proxy/mcp"
 	"github.com/empijei/web-proxy/ui"
 	"github.com/empijei/web-proxy/wapty"
 )
 
 const defaultUIOrigin = "http://" + wapty.DefaultUIAddr
+
+type bearerRoundTripper struct {
+	base  http.RoundTripper
+	token string
+}
+
+func (b bearerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	clone := req.Clone(req.Context())
+	clone.Header.Set("Authorization", "Bearer "+b.token)
+	return b.base.RoundTrip(clone)
+}
+
+func remoteEndpoint[Resp, Req any](origin, token string, ep *srpc.Endpoint[Resp, Req]) (srpc.Procedure[Resp, Req], error) {
+	cleanOrigin := strings.TrimRight(strings.TrimSpace(origin), "/")
+	cleanToken := strings.TrimSpace(token)
+	if cleanToken == "" {
+		return ep.RemoteWithOrigin(cleanOrigin), nil
+	}
+	client := &http.Client{
+		Transport: bearerRoundTripper{
+			base:  http.DefaultTransport,
+			token: cleanToken,
+		},
+	}
+	tr, err := srpc.NewTransport(cleanOrigin, client, nil)
+	if err != nil {
+		return nil, fmt.Errorf("create srpc transport: %w", err)
+	}
+	return ep.Remote(tr), nil
+}
 
 func isSubcommand(arg string) bool {
 	switch arg {
@@ -77,6 +108,7 @@ func runHistory(ctx context.Context, args []string) error {
 	case "search":
 		fs := flag.NewFlagSet("history search", flag.ContinueOnError)
 		uiOrigin := fs.String("ui", defaultUIOrigin, "Wapty UI/API origin")
+		token := fs.String("token", os.Getenv("WAPTY_AUTH_TOKEN"), "optional bearer token")
 		host := fs.String("host", "", "filter by host substring")
 		method := fs.String("method", "", "filter by HTTP method")
 		query := fs.String("query", "", "substring search across URL, headers, and bodies")
@@ -86,7 +118,10 @@ func runHistory(ctx context.Context, args []string) error {
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
-		rpc := ui.HistorySearchEP.RemoteWithOrigin(*uiOrigin)
+		rpc, err := remoteEndpoint(*uiOrigin, *token, &ui.HistorySearchEP)
+		if err != nil {
+			return err
+		}
 		res, err := rpc(ctx, ui.HistorySearchRequest{
 			Host:        *host,
 			Method:      *method,
@@ -108,6 +143,7 @@ func runHistory(ctx context.Context, args []string) error {
 	case "get":
 		fs := flag.NewFlagSet("history get", flag.ContinueOnError)
 		uiOrigin := fs.String("ui", defaultUIOrigin, "Wapty UI/API origin")
+		token := fs.String("token", os.Getenv("WAPTY_AUTH_TOKEN"), "optional bearer token")
 		asJSON := fs.Bool("json", false, "output JSON")
 		if err := fs.Parse(rest); err != nil {
 			return err
@@ -119,7 +155,10 @@ func runHistory(ctx context.Context, args []string) error {
 		if err != nil {
 			return fmt.Errorf("invalid roundtrip ID %q: %w", fs.Arg(0), err)
 		}
-		rpc := ui.HistoryEntryEP.RemoteWithOrigin(*uiOrigin)
+		rpc, err := remoteEndpoint(*uiOrigin, *token, &ui.HistoryEntryEP)
+		if err != nil {
+			return err
+		}
 		res, err := rpc(ctx, ui.HistoryEntryRequest{ID: ui.RoundTripID(idVal)})
 		if err != nil {
 			return err
@@ -139,13 +178,17 @@ func runHistory(ctx context.Context, args []string) error {
 func runSitemap(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("sitemap", flag.ContinueOnError)
 	uiOrigin := fs.String("ui", defaultUIOrigin, "Wapty UI/API origin")
+	token := fs.String("token", os.Getenv("WAPTY_AUTH_TOKEN"), "optional bearer token")
 	host := fs.String("host", "", "filter by host substring")
 	inScope := fs.Bool("in-scope", false, "only include in-scope endpoints")
 	asJSON := fs.Bool("json", false, "output JSON")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	rpc := ui.HistorySitemapEP.RemoteWithOrigin(*uiOrigin)
+	rpc, err := remoteEndpoint(*uiOrigin, *token, &ui.HistorySitemapEP)
+	if err != nil {
+		return err
+	}
 	res, err := rpc(ctx, ui.HistorySitemapRequest{Host: *host, InScopeOnly: *inScope})
 	if err != nil {
 		return err
@@ -167,6 +210,7 @@ func (h *headerFlags) Set(v string) error { *h = append(*h, v); return nil }
 func runReplay(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("replay", flag.ContinueOnError)
 	uiOrigin := fs.String("ui", defaultUIOrigin, "Wapty UI/API origin")
+	token := fs.String("token", os.Getenv("WAPTY_AUTH_TOKEN"), "optional bearer token")
 	fromID := fs.Uint64("from", 0, "source history RoundTripID to replay")
 	scheme := fs.String("scheme", "", "override target scheme")
 	host := fs.String("host", "", "override target host")
@@ -202,7 +246,10 @@ func runReplay(ctx context.Context, args []string) error {
 		bodyPtr = body
 	}
 
-	rpc := ui.AgentReplayEP.RemoteWithOrigin(*uiOrigin)
+	rpc, err := remoteEndpoint(*uiOrigin, *token, &ui.AgentReplayEP)
+	if err != nil {
+		return err
+	}
 	res, err := rpc(ctx, ui.AgentReplayRequest{
 		SourceRoundTripID: ui.RoundTripID(*fromID),
 		Scheme:            *scheme,
@@ -236,11 +283,15 @@ func runFindings(ctx context.Context, args []string) error {
 	case "list":
 		fs := flag.NewFlagSet("findings list", flag.ContinueOnError)
 		uiOrigin := fs.String("ui", defaultUIOrigin, "Wapty UI/API origin")
+		token := fs.String("token", os.Getenv("WAPTY_AUTH_TOKEN"), "optional bearer token")
 		asJSON := fs.Bool("json", false, "output JSON")
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
-		rpc := ui.FindingsListEP.RemoteWithOrigin(*uiOrigin)
+		rpc, err := remoteEndpoint(*uiOrigin, *token, &ui.FindingsListEP)
+		if err != nil {
+			return err
+		}
 		res, err := rpc(ctx, ui.FindingsListRequest{})
 		if err != nil {
 			return err
@@ -256,6 +307,7 @@ func runFindings(ctx context.Context, args []string) error {
 	case "add":
 		fs := flag.NewFlagSet("findings add", flag.ContinueOnError)
 		uiOrigin := fs.String("ui", defaultUIOrigin, "Wapty UI/API origin")
+		token := fs.String("token", os.Getenv("WAPTY_AUTH_TOKEN"), "optional bearer token")
 		title := fs.String("title", "", "finding title")
 		severity := fs.String("severity", "info", "severity (critical|high|medium|low|info)")
 		summary := fs.String("summary", "", "finding summary")
@@ -275,7 +327,10 @@ func runFindings(ctx context.Context, args []string) error {
 				evIDs = append(evIDs, ui.RoundTripID(idVal))
 			}
 		}
-		rpc := ui.FindingsCreateEP.RemoteWithOrigin(*uiOrigin)
+		rpc, err := remoteEndpoint(*uiOrigin, *token, &ui.FindingsCreateEP)
+		if err != nil {
+			return err
+		}
 		res, err := rpc(ctx, ui.FindingCreateRequest{
 			Title:       *title,
 			Severity:    *severity,
@@ -307,11 +362,15 @@ func runScope(ctx context.Context, args []string) error {
 	case "list":
 		fs := flag.NewFlagSet("scope list", flag.ContinueOnError)
 		uiOrigin := fs.String("ui", defaultUIOrigin, "Wapty UI/API origin")
+		token := fs.String("token", os.Getenv("WAPTY_AUTH_TOKEN"), "optional bearer token")
 		asJSON := fs.Bool("json", false, "output JSON")
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
-		rpc := ui.ScopeListEP.RemoteWithOrigin(*uiOrigin)
+		rpc, err := remoteEndpoint(*uiOrigin, *token, &ui.ScopeListEP)
+		if err != nil {
+			return err
+		}
 		res, err := rpc(ctx, ui.ScopeListRequest{})
 		if err != nil {
 			return err
@@ -331,6 +390,7 @@ func runScope(ctx context.Context, args []string) error {
 	case "add":
 		fs := flag.NewFlagSet("scope add", flag.ContinueOnError)
 		uiOrigin := fs.String("ui", defaultUIOrigin, "Wapty UI/API origin")
+		token := fs.String("token", os.Getenv("WAPTY_AUTH_TOKEN"), "optional bearer token")
 		exclude := fs.Bool("exclude", false, "create an exclude rule")
 		scheme := fs.String("scheme", "", "scheme (http|https)")
 		host := fs.String("host", "", "host pattern (glob or re:...)")
@@ -339,7 +399,10 @@ func runScope(ctx context.Context, args []string) error {
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
-		rpc := ui.ScopeAddEP.RemoteWithOrigin(*uiOrigin)
+		rpc, err := remoteEndpoint(*uiOrigin, *token, &ui.ScopeAddEP)
+		if err != nil {
+			return err
+		}
 		res, err := rpc(ctx, ui.ScopeAddRequest{
 			Exclude:     *exclude,
 			Scheme:      *scheme,

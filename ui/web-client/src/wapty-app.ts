@@ -23,6 +23,12 @@ import type { ScopeChangeDetail, WaptyScopeView } from './wapty-scope-view.js';
 import type { ScopeRule } from './model/scope-api.js';
 import { CA_CERT_PATH } from './model/history-api.js';
 import {
+  initAuthTokenFromURL,
+  onAuthRequired,
+  setAuthToken,
+  withAuthPath,
+} from './model/api-client.js';
+import {
   EXPORT_HAR_PATH,
   EXPORT_REPORT_PATH,
   fetchSessionInfo,
@@ -81,6 +87,12 @@ export class WaptyApp extends LitElement {
   @state() private scopeRules: ScopeRule[] = [];
 
   @state() private theme: 'light' | 'dark' = 'light';
+
+  @state() private authRequired = false;
+
+  @state() private authTokenInput = '';
+
+  private _unsubAuth?: () => void;
 
   static styles = css`
     :host {
@@ -205,6 +217,38 @@ export class WaptyApp extends LitElement {
       border-color: rgba(148, 163, 184, 0.55);
       color: #ffffff;
     }
+    .auth-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 16px;
+      background: var(--wapty-warning-bg, #fef3c7);
+      border-bottom: 1px solid var(--wapty-warning-border, #f59e0b);
+      color: var(--wapty-warning-text, #78350f);
+      font-size: 13px;
+      flex-wrap: wrap;
+    }
+    .auth-bar input {
+      font-family: var(--wapty-font-mono, monospace);
+      font-size: 12.5px;
+      padding: 4px 8px;
+      border: 1px solid var(--wapty-border-strong, #cbd5e1);
+      border-radius: 5px;
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
+      min-width: 220px;
+    }
+    .auth-bar button {
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 4px 12px;
+      border-radius: 5px;
+      border: 1px solid var(--wapty-accent, #1d4ed8);
+      background: var(--wapty-accent, #1d4ed8);
+      color: #ffffff;
+      cursor: pointer;
+    }
     main {
       flex: 1;
       min-height: 0;
@@ -221,6 +265,10 @@ export class WaptyApp extends LitElement {
 
   connectedCallback() {
     super.connectedCallback();
+    initAuthTokenFromURL();
+    this._unsubAuth = onAuthRequired(() => {
+      this.authRequired = true;
+    });
     try {
       const saved = window.localStorage.getItem('wapty-theme');
       if (saved === 'dark' || saved === 'light') {
@@ -233,6 +281,21 @@ export class WaptyApp extends LitElement {
     if (this.autoConnect) {
       void this._loadSession();
     }
+  }
+
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    this._unsubAuth?.();
+    this._unsubAuth = undefined;
+  }
+
+  private _submitAuthToken(e: Event) {
+    e.preventDefault();
+    const token = this.authTokenInput.trim();
+    if (!token) return;
+    setAuthToken(token);
+    this.authRequired = false;
+    window.location.reload();
   }
 
   private _toggleTheme() {
@@ -331,6 +394,10 @@ export class WaptyApp extends LitElement {
 
   private _onScopeChange = (e: CustomEvent<ScopeChangeDetail>) => {
     this.scopeRules = e.detail.rules;
+  };
+
+  private _onGuardrailsChange = (e: CustomEvent<AgentGuardrails>) => {
+    this.agentGuardrails = e.detail;
   };
 
   private _onScopeRefresh = () => {
@@ -479,7 +546,10 @@ export class WaptyApp extends LitElement {
       {
         label: 'AI / MCP',
         content: () =>
-          html`<wapty-ai-view .autoLoad=${this.autoConnect}></wapty-ai-view>`,
+          html`<wapty-ai-view
+            .autoLoad=${this.autoConnect}
+            .externalGuardrails=${this.agentGuardrails}
+          ></wapty-ai-view>`,
       },
     ];
 
@@ -552,10 +622,12 @@ export class WaptyApp extends LitElement {
           >
             ${this.copiedBrowserCmd ? 'Copied Cmd!' : 'Browser Cmd'}
           </button>
-          <a href="${EXPORT_HAR_PATH}" download="wapty-history.har"
+          <a href="${withAuthPath(EXPORT_HAR_PATH)}" download="wapty-history.har"
             >Export HAR</a
           >
-          <a href="${EXPORT_REPORT_PATH}" download="wapty-report.md"
+          <a
+            href="${withAuthPath(EXPORT_REPORT_PATH)}"
+            download="wapty-report.md"
             >Export Report (.md)</a
           >
           <a href="${CA_CERT_PATH}" download="wapty-ca.crt"
@@ -570,6 +642,31 @@ export class WaptyApp extends LitElement {
           </button>
         </div>
       </header>
+      ${this.authRequired
+        ? html`
+            <form
+              class="auth-bar"
+              role="region"
+              aria-label="Authentication required"
+              @submit=${this._submitAuthToken}
+            >
+              <strong
+                >Authentication required — enter the bearer token configured via
+                -auth-token:</strong
+              >
+              <input
+                type="password"
+                aria-label="Bearer auth token"
+                placeholder="Paste bearer token..."
+                .value=${this.authTokenInput}
+                @input=${(e: Event) => {
+                  this.authTokenInput = (e.target as HTMLInputElement).value;
+                }}
+              />
+              <button type="submit">Unlock</button>
+            </form>
+          `
+        : ''}
       <main>
         <wtk-tabs
           .tabs=${tabs}
@@ -580,6 +677,7 @@ export class WaptyApp extends LitElement {
           @findings-count-change=${this._onFindingsCountChange}
           @scope-change=${this._onScopeChange}
           @scope-refresh=${this._onScopeRefresh}
+          @guardrails-change=${this._onGuardrailsChange}
           @send-to-repeater=${this._onSendToRepeater}
           @send-to-fuzzer=${this._onSendToFuzzer}
           @jump-to-history=${this._onJumpToHistory}

@@ -86,12 +86,15 @@ func SetBaseSecurityHeaders(h http.Header) {
 	}
 }
 
-// SecurityHeaders wraps next with strict COOP, COEP, CORP, CSP, and browser hardening headers.
+// SecurityHeaders wraps next with strict COOP, COEP, CORP, CSP, browser hardening headers,
+// and Go stdlib Cross-Origin Request Protection (Fetch metadata / Origin CSRF defense).
 // HTML document responses from StaticHandler override Content-Security-Policy with a per-request
 // strict nonce-only + Trusted Types policy.
 func SecurityHeaders(next http.Handler) http.Handler {
+	cop := http.NewCrossOriginProtection()
+	protected := cop.Handler(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		SetBaseSecurityHeaders(w.Header())
-		next.ServeHTTP(w, r)
+		protected.ServeHTTP(w, r)
 	})
 }

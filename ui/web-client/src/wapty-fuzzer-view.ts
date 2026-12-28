@@ -7,6 +7,7 @@ import './wtk-http-editor.js';
 import './wtk-http-viewer.js';
 
 import type { Header, RowData, RowSelectDetail } from './wtk-table.js';
+import { withAuthQuery } from './model/api-client.js';
 import {
   FUZZER_RUN_PATH,
   FuzzerResult,
@@ -271,7 +272,7 @@ export class WaptyFuzzerView extends LitElement {
     url.searchParams.set('srpc', JSON.stringify(req));
 
     this.running = true;
-    const es = new EventSource(url);
+    const es = new EventSource(withAuthQuery(url));
     this.eventSource = es;
 
     es.addEventListener('val', event => {

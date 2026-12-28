@@ -420,6 +420,7 @@ func (s *Service) Send(ctx context.Context, req ui.RepeaterSendRequest) (ui.Repe
 			},
 		},
 	}
+	defer client.CloseIdleConnections()
 	if !req.FollowRedirects {
 		client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse

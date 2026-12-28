@@ -51,6 +51,10 @@ export interface ProxiedResponse {
   body: string;
 }
 
+export interface WaptyStartOptions {
+  authToken?: string;
+}
+
 export class WaptySession {
   public readonly dataDir: string;
   public proxyPort = 0;
@@ -58,18 +62,20 @@ export class WaptySession {
   public targetPort = 0;
   public uiURL = '';
   public caCertPEM = '';
+  public readonly authToken: string;
 
   private proc?: ChildProcess;
   private targetServer?: http.Server;
   private stderrBuf = '';
 
-  private constructor(dataDir: string) {
+  private constructor(dataDir: string, authToken = '') {
     this.dataDir = dataDir;
+    this.authToken = authToken;
   }
 
-  static async start(): Promise<WaptySession> {
+  static async start(opts: WaptyStartOptions = {}): Promise<WaptySession> {
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wapty-e2e-'));
-    const session = new WaptySession(dataDir);
+    const session = new WaptySession(dataDir, opts.authToken || '');
     await session.startTarget();
     await session.launchWapty();
     return session;
@@ -119,18 +125,19 @@ export class WaptySession {
     this.uiURL = `http://127.0.0.1:${this.uiPort}`;
     this.stderrBuf = '';
 
-    this.proc = spawn(
-      WAPTY_BIN,
-      [
-        '-proxy-addr',
-        `127.0.0.1:${this.proxyPort}`,
-        '-ui-addr',
-        `127.0.0.1:${this.uiPort}`,
-        '-data-dir',
-        this.dataDir,
-      ],
-      { stdio: ['ignore', 'pipe', 'pipe'] },
-    );
+    const args = [
+      '-proxy-addr',
+      `127.0.0.1:${this.proxyPort}`,
+      '-ui-addr',
+      `127.0.0.1:${this.uiPort}`,
+      '-data-dir',
+      this.dataDir,
+    ];
+    if (this.authToken) {
+      args.push('-auth-token', this.authToken);
+    }
+
+    this.proc = spawn(WAPTY_BIN, args, { stdio: ['ignore', 'pipe', 'pipe'] });
 
     this.proc.stderr?.on('data', d => {
       this.stderrBuf += d.toString();

@@ -67,3 +67,44 @@ func TestStaticHandlerStrictCSPTrustedTypesAndSecurityHeaders(t *testing.T) {
 	a.Is("no-store", h1.Get("Cache-Control"))
 	a.Is(true, strings.Contains(h1.Get("Permissions-Policy"), "camera=()"))
 }
+
+func TestSecurityHeadersCrossOriginProtection(t *testing.T) {
+	a := tst.Go(t)
+
+	srv := httptest.NewServer(ui.SecurityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})))
+	t.Cleanup(srv.Close)
+
+	doPost := func(headers map[string]string) *http.Response {
+		req := a.Do(http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/test", strings.NewReader("{}")))
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		return a.Do(http.DefaultClient.Do(req))
+	}
+
+	// Cross-site browser POST must be rejected with 403 and still carry strict security headers.
+	cross := doPost(map[string]string{
+		"Sec-Fetch-Site": "cross-site",
+		"Origin":         "https://evil.example",
+	})
+	defer func() { _ = cross.Body.Close() }()
+	a.Is(http.StatusForbidden, cross.StatusCode)
+	a.Is("same-origin", cross.Header.Get("Cross-Origin-Opener-Policy"))
+	a.Is("require-corp", cross.Header.Get("Cross-Origin-Embedder-Policy"))
+
+	// Same-origin browser POST must succeed.
+	same := doPost(map[string]string{
+		"Sec-Fetch-Site": "same-origin",
+		"Origin":         srv.URL,
+	})
+	defer func() { _ = same.Body.Close() }()
+	a.Is(http.StatusOK, same.StatusCode)
+
+	// Non-browser CLI / MCP client POST (no Sec-Fetch-Site / Origin) must succeed.
+	cli := doPost(nil)
+	defer func() { _ = cli.Body.Close() }()
+	a.Is(http.StatusOK, cli.StatusCode)
+}

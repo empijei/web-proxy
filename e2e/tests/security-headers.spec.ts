@@ -164,5 +164,59 @@ test.describe('Wapty Security Headers — Strict Nonce CSP, Trusted Types, COOP 
     );
     expect(nonceMatch2).not.toBeNull();
     expect(nonceMatch2![1]).not.toBe(nonceMatch1![1]);
+
+    // Verify Cross-Origin Request Protection blocks cross-site POST to /mcp.
+    const csrfRes = await page.request.post(`${session.uiURL}/mcp`, {
+      headers: {
+        'Sec-Fetch-Site': 'cross-site',
+        Origin: 'https://evil.example',
+        'Content-Type': 'application/json',
+      },
+      data: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+    });
+    expect(csrfRes.status()).toBe(403);
+
+    // Verify header AI: Active / Read-Only pill stays in sync with AI / MCP tab checkbox.
+    const aiPill = page.getByRole('button', {
+      name: 'Toggle AI agent active requests',
+    });
+    await expect(aiPill).toHaveText('AI: Active');
+    await page.getByRole('tab', { name: 'AI / MCP' }).click();
+    const activeCheckbox = page
+      .locator('wapty-ai-view')
+      .getByLabel('Allow AI agents to execute active HTTP replay requests');
+    await expect(activeCheckbox).toBeChecked();
+
+    await aiPill.click();
+    await expect(aiPill).toHaveText('AI: Read-Only');
+    await expect(activeCheckbox).not.toBeChecked();
+
+    await activeCheckbox.click();
+    await expect(activeCheckbox).toBeChecked();
+    await expect(aiPill).toHaveText('AI: Active');
+  });
+
+  test('unlocks bearer-token-protected UI via the 401 prompt banner', async ({
+    page,
+  }) => {
+    const authSession = await WaptySession.start({
+      authToken: 'e2e-secret-token',
+    });
+    try {
+      await authSession.sendProxiedRequest({ path: '/protected-check' });
+      await page.goto(authSession.uiURL);
+
+      const tokenInput = page.getByLabel('Bearer auth token');
+      await expect(tokenInput).toBeVisible();
+      await tokenInput.fill('e2e-secret-token');
+      await page.getByRole('button', { name: 'Unlock' }).click();
+
+      await expect(tokenInput).toBeHidden();
+      const histRows = page.locator('wapty-history-view wtk-table tbody tr');
+      await expect(histRows).toHaveCount(1);
+      await expect(histRows.first()).toContainText('/protected-check');
+    } finally {
+      await authSession.stop();
+    }
   });
 });

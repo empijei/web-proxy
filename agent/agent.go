@@ -343,6 +343,7 @@ func (s *Service) Replay(ctx context.Context, req ui.AgentReplayRequest) (ui.Age
 			},
 		},
 	}
+	defer client.CloseIdleConnections()
 	if !req.FollowRedirects {
 		client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse

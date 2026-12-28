@@ -12,6 +12,9 @@ import {
 export class WaptyAIView extends LitElement {
   @property({ type: Boolean }) autoLoad = true;
 
+  @property({ attribute: false }) externalGuardrails: AgentGuardrails | null =
+    null;
+
   @state() private guardrails: AgentGuardrails = {
     ActiveRequestsEnabled: true,
     EnforceScope: true,
@@ -146,6 +149,12 @@ export class WaptyAIView extends LitElement {
     }
   `;
 
+  willUpdate(changed: Map<string, unknown>) {
+    if (changed.has('externalGuardrails') && this.externalGuardrails) {
+      this.guardrails = { ...this.externalGuardrails };
+    }
+  }
+
   connectedCallback() {
     super.connectedCallback();
     if (this.autoLoad) {
@@ -153,10 +162,21 @@ export class WaptyAIView extends LitElement {
     }
   }
 
+  private _emitGuardrails() {
+    this.dispatchEvent(
+      new CustomEvent<AgentGuardrails>('guardrails-change', {
+        detail: { ...this.guardrails },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+  }
+
   async refresh() {
     this.errorMsg = '';
     try {
       this.guardrails = await getAgentGuardrails({});
+      this._emitGuardrails();
     } catch (err) {
       this.errorMsg =
         err instanceof Error ? err.message : 'Failed to load agent guardrails';
@@ -168,6 +188,7 @@ export class WaptyAIView extends LitElement {
     this.savedNotice = '';
     try {
       this.guardrails = await setAgentGuardrails(next);
+      this._emitGuardrails();
       this.savedNotice = 'Saved';
     } catch (err) {
       this.errorMsg =
