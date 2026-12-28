@@ -1,82 +1,187 @@
 # Wapty
 
-**Wapty** is a lightweight, self-contained MITM HTTP/HTTPS web security proxy (inspired by Burp Suite) built for both human pentesters and AI agents working together on the same live traffic, SQLite history, Repeater, and Findings.
+**Wapty** is a lightweight, self-contained MITM HTTP/HTTPS & WebSocket web security proxy (inspired by Burp Suite) built for **humans** and **AI-assisted workflows** sharing the exact same live traffic, SQLite history, Repeater, Fuzzer, and Findings.
 
-- **Backend**: Vanilla Go (`net/http`, SQLite via `modernc.org/sqlite` + `sqlc`, typed JSON/SSE RPC via [`srpc`](https://github.com/empijei/srpc))
-- **Frontend**: Lit 3 + TypeScript (no framework), bundled and embedded directly into the `wapty` binary
-- **AI-Native**: Built-in Model Context Protocol (MCP) server (Streamable HTTP at `/mcp` and stdio bridge via `wapty mcp`) plus a JSON-capable CLI with explicit scope, rate-limit, and human-approval guardrails
-
----
-
-## Features
-
-- **MITM HTTP/HTTPS Proxy & Persistent History**: Automatic CA generation (`~/.wapty`), live SSE traffic streaming, full-text SQLite search, Original vs. Edited diffs, pretty JSON/dechunked viewer, and "Copy as `curl`".
-- **Target Scope & Site Map**: Include/exclude rules (scheme, host glob/regex, path prefix), optional "Record in-scope only" mode, and a derived Host → Path Site Map with one-click scope actions.
-- **Live Request/Response Interception**: Pause, inspect, edit (auto-fixing `Content-Length`), forward, or drop traffic in flight, with conditional breakpoint rules.
-- **Repeater**: Multi-tab manual request crafting and replay with send history navigation, redirect toggle, timing, and optional History logging (`wapty:repeater`).
-- **Match & Replace**: Persistent ordered literal/regex rewrite rules for request/response headers and bodies (presets for stripping CSP/HSTS or injecting headers).
-- **Lightweight Fuzzer**: Parameterized `§marker§` fuzzing with custom payloads, built-in wordlists (`common-paths`, `sqli-basic`, `xss-basic`, `auth-bypass`), numeric ranges, concurrency/RPS caps, baseline status/length diffing, and live SSE streaming.
-- **Decoder / Inspector**: Client-side Base64, URL, HTML, Hex, Gzip, and JWT decoding/encoding, plus an inline quick-decode bar when selecting text inside the HTTP viewer.
-- **Shared Annotations, Findings & Export**: Real-time tags, notes, row highlights, and Findings shared between humans and AI agents, with HAR 1.2 and Markdown assessment report export.
+- **Single self-contained binary**: Vanilla Go backend (`net/http`, SQLite via `modernc.org/sqlite` + `sqlc`, typed JSON/SSE RPC via [`srpc`](https://github.com/empijei/srpc)) with an embedded Lit 3 + TypeScript Web UI (no frontend framework).
+- **Zero-friction browser setup**: Built-in `wapty browser` launcher opens an isolated Chrome profile pre-wired with the proxy and CA SPKI pin — no OS certificate store edits required.
+- **First-class AI collaboration**: Built-in Model Context Protocol (MCP) server (Streamable HTTP at `/mcp` and stdio bridge via `wapty mcp`) with 13 context-efficient tools, a JSON-capable CLI, live UI sync, and explicit safety guardrails.
 
 ---
 
-## Getting Started
+## 60-Second Quick Start
 
-### Prerequisites
+### 1. Build `wapty`
 
-- **Go** `1.27+`
-- **Node.js** `20+` and `npm` (for building the embedded Lit Web UI)
-- *(Optional, for tests/codegen)* Google Chrome (for Lit & Playwright tests), `sqlc`, and `golangci-lint`
-
-### Build & Run
+Requires **Go 1.27+** and **Node.js 20+**:
 
 ```bash
-# 1. Install Web UI dependencies and build the embedded frontend
 npm --prefix ui/web-client ci --legacy-peer-deps
 make ui
-
-# 2. Build the wapty binary
 go build -o wapty ./cmd/wapty
+```
 
-# 3. Start Wapty
+### 2. Start the proxy & Web UI
+
+```bash
 ./wapty
 ```
 
-By default, Wapty starts:
+Wapty starts:
 - **MITM Proxy**: `http://127.0.0.1:8989`
-- **Web UI & API**: `http://127.0.0.1:8080`
-- **Data directory**: `~/.wapty` (stores CA cert/key and SQLite project databases)
+- **Web UI, API & MCP**: `http://127.0.0.1:8080`
+- **Data directory**: `~/.wapty` (CA cert/key + SQLite project DBs)
 
-### Configure Your Browser / Client
+### 3. Open a pre-configured browser (easiest)
 
-1. Point your browser or HTTP client's HTTP/HTTPS proxy to **`127.0.0.1:8989`**.
-2. Download the Wapty Root CA certificate from either:
-   - **`http://127.0.0.1:8080/ca.crt`** (or click **Download CA Cert** in the Web UI header)
-   - **`http://wapty/ca.crt`** (when browsing through the proxy)
-3. Import `ca.crt` into your browser's Authorities/Root CA trust store to inspect HTTPS traffic.
-
-Quick launch with Wapty's built-in isolated Chrome launcher (auto-wires proxy & CA SPKI pin without modifying your OS trust store):
+In a second terminal, launch an isolated Chrome/Chromium window wired to Wapty's proxy and CA automatically:
 
 ```bash
-./wapty browser
-# Or preview the exact Chrome flags without launching:
-./wapty browser -dry-run
+./wapty browser https://your-target.example
 ```
 
-Quick smoke test with `curl`:
+> **Tip**: You can also click **Browser Cmd** in the Web UI header (`http://127.0.0.1:8080`) to copy the exact Chrome launch command with your CA's SPKI hash, or run `./wapty browser -dry-run` to preview it.
+
+<details>
+<summary>Alternative: Manual browser / <code>curl</code> proxy &amp; CA setup</summary>
+
+1. Point your browser's HTTP/HTTPS proxy to **`127.0.0.1:8989`**.
+2. Download the Wapty Root CA certificate from **`http://127.0.0.1:8080/ca.crt`** (or click **Download CA (.crt)** in the header, or visit **`http://wapty/ca.crt`** through the proxy).
+3. Import `wapty-ca.crt` into your browser's Authorities/Root CA trust store.
+
+Quick `curl` test:
 
 ```bash
-# Download the CA cert and send a proxied HTTPS request
 curl -s http://127.0.0.1:8080/ca.crt -o /tmp/wapty-ca.crt
 curl -x http://127.0.0.1:8989 --cacert /tmp/wapty-ca.crt https://example.com
 ```
 
-Open **`http://127.0.0.1:8080`** to see the request stream live into **HTTP History**.
+</details>
+
+Open **`http://127.0.0.1:8080`** — every request streams live into **HTTP History**.
 
 ---
 
-## Server Flags & Project Sessions
+## Using Wapty as a Human Tester
+
+The Web UI (`http://127.0.0.1:8080`) includes a persistent **Dark / Light** theme toggle, live **Project** switcher (`+ Project` creates an isolated `<name>.wapty.db` without restarting `wapty`), one-click **Export HAR** / **Export Report (.md)** / **Download CA (.crt)** / **Browser Cmd** buttons, and 11 focused tabs:
+
+| Tab | What you use it for |
+| --- | --- |
+| **HTTP History** | Watch live traffic stream in via SSE; filter by host, method, status, full-text SQLite query, **In-scope only**, **Hide static**, **Agent only**, or **Annotated**. Inspect Pretty (syntax-highlighted HTTP/JSON, auto-decompressed `gzip`/`deflate`, inline `image/*` preview), **Raw**, **Hex**, or **Diff** (Original vs. Edited). Select encoded text for instant inline decode, or **Compare** any two requests side by side. |
+| **Intercept** | Toggle live interception ON/OFF for requests and/or responses, add conditional breakpoint rules, edit raw HTTP in place (with automatic `Content-Length` repair), **Forward**, **Drop**, **Forward All**, or **Send to Repeater**. |
+| **Repeater** | Multi-tab manual request crafting & replay with target bar (`scheme://host:port`), redirect toggle, **Log to History** (`wapty:repeater`), **Send to Fuzzer**, and Back/Forward send history per tab. |
+| **Fuzzer** | Parameterized `§marker§` sweeps using custom lists, built-in wordlists (`common-paths`, `sqli-basic`, `xss-basic`, `auth-bypass`), or number ranges with concurrency/RPS limits, live SSE results, and automatic baseline status/length diff highlighting (`Interesting`). |
+| **Findings** | Track vulnerabilities logged by you or your AI agent with severity/status filters, one-click **Inspect `#ID`** jumps back to History evidence, and **Send to Repeater** for verification. |
+| **Site Map** | Aggregated Host → Path tree with observed methods, status codes, hit counts, and query parameters — plus one-click **+ Include Host**, **− Exclude Host**, **+ Scope**, and **Inspect**. |
+| **Target Scope** | Ordered Include/Exclude rules (scheme, host glob such as `*.example.com` or regex `re:...`, path prefix) and a **Record in-scope traffic only** toggle to drop background browser noise. |
+| **Match & Replace** | Persistent ordered literal/regex rewrite rules for request/response headers and bodies, plus one-click presets (*Strip CSP*, *Strip HSTS*, *Inject Header*). |
+| **Decoder** | Client-side Base64, URL, HTML entities, Hex, Gzip (Base64), and JWT decoding/encoding with live byte counts, **Copy Output**, and **Use Output as Input** chaining. |
+| **WebSockets** | Live capture and inspection of proxied `ws://` frames (`client → server` and `server → client`) with host/direction filters and pretty JSON/hex payload display. |
+| **AI / MCP** | Copyable MCP endpoint URL & client config snippets, plus live agent safety guardrails. |
+
+### Everyday Shortcuts & Tips
+
+- **Right-click any row in HTTP History** for instant actions: *Send to Repeater*, *Send to Fuzzer*, *Select as Compare Base / Compare with `#N`*, *Include/Exclude Host in Scope*, *Copy URL*, *Copy as `curl`*, and *Highlight*.
+- **Keyboard shortcuts**:
+  - `ArrowUp` / `ArrowDown` in any table: step through rows while inspecting requests/responses.
+  - `Ctrl+Enter` / `Cmd+Enter` in HTTP editors: **Forward** (Intercept), **Send** (Repeater), or **Start Fuzz** (Fuzzer).
+  - `Ctrl+Shift+Backspace` in Intercept editor: **Drop** the selected message.
+- **Live project isolation**: Switch engagements anytime from the **Project** dropdown in the top bar (or pass `-project acme-audit` on startup). Each project lives in its own `<data-dir>/<name>.wapty.db` SQLite file.
+
+---
+
+## Using Wapty with an AI Agent (Human + AI Workflow)
+
+Wapty is built so **you drive the browser and judgment** while an AI agent (Antigravity, Claude Code, Cursor, Codex, Gemini CLI, or custom scripts) inspects the same traffic, spots patterns, runs bounded tests, stages Repeater tabs, and logs Findings — all updating your Web UI in real time.
+
+### Step 1: Lock Down Scope & Guardrails (30 seconds)
+
+Before connecting an agent to a real engagement:
+1. Browse the target briefly through Wapty, open **Site Map**, and click **+ Include Host** on your authorized target(s).
+2. Open the **AI / MCP** tab and review the guardrails:
+   - **Enforce Target Scope** *(on by default)* — blocks agent `replay_request` and `fuzz_request` calls to any out-of-scope host.
+   - **Max agent requests / minute** *(default 60)* — caps active agent throughput.
+   - **Hold agent mutating requests in Intercept queue** *(optional)* — pauses agent `POST`/`PUT`/`PATCH`/`DELETE` requests in your **Intercept** tab so you can inspect and click **Forward** or **Drop** before they hit the server.
+   - **Header Kill Switch**: Click the **AI: Active / AI: Read-Only** pill in the top header at any time to immediately freeze all active agent requests while still letting the agent read History and annotate findings.
+
+### Step 2: Connect Your AI Client via MCP
+
+Wapty exposes **both** Streamable HTTP and a stdio bridge — pick whichever your AI client prefers.
+
+#### Option A: Streamable HTTP (Recommended)
+
+Point any Streamable-HTTP MCP client directly at:
+
+```text
+http://127.0.0.1:8080/mcp
+```
+
+For **Claude Code**:
+
+```bash
+claude mcp add --transport http wapty http://127.0.0.1:8080/mcp
+```
+
+#### Option B: Stdio Bridge (`wapty mcp`)
+
+For MCP clients using `mcpServers` JSON config (Antigravity, Claude Desktop, Cursor, Codex, Gemini CLI):
+
+```json
+{
+  "mcpServers": {
+    "wapty": {
+      "command": "/absolute/path/to/wapty",
+      "args": ["mcp", "-ui", "http://127.0.0.1:8080"]
+    }
+  }
+}
+```
+
+> **Using `-auth-token`?** Pass `-token <secret>` (or set `WAPTY_AUTH_TOKEN=<secret>` in the client `env`) for stdio, or send `Authorization: Bearer <secret>` for Streamable HTTP.
+
+### Step 3: Practical Human + AI Prompts
+
+Once connected, browse the app normally in Chrome and ask your AI assistant things like:
+
+- **Attack-surface triage**:
+  > *"Call `get_sitemap` and summarize the interesting API endpoints, auth mechanisms, and query parameters we've seen so far. Annotate any state-changing or ID-based endpoints in History."*
+- **Authorization / IDOR comparison**:
+  > *"Look at the `/api/orders` requests in History, replay request `#14` with the session header from request `#22`, then call `diff_entries` on the two responses. If it leaks data, log a finding and stage a Repeater tab for me to verify."*
+- **Bounded boundary / path fuzzing**:
+  > *"Use `fuzz_request` on the `/api/v1/§path§` endpoint with the `common-paths` wordlist and report any interesting status or length deltas."*
+- **Session-wide token swap**:
+  > *"Add a Match & Replace rule via `add_rewrite_rule` to replace expired `Authorization` headers with my new token while I test."*
+- **Reporting**:
+  > *"Review all confirmed findings and open annotations, make sure each finding has evidence `RoundTripID`s attached, and let me know when it's ready to export."*
+  Then click **Export Report (.md)** in the header (or run `wapty export report > report.md`).
+
+Every agent action shows up live in your Web UI:
+- Agent-sent requests appear in **HTTP History** tagged with `agent:<name>`.
+- Agent tags, notes, and row highlights appear live in **HTTP History**.
+- Agent-created tabs appear in **Repeater** ready for you to tweak and send.
+- Agent-reported issues appear in **Findings** with clickable **Inspect `#ID`** evidence links.
+
+### Available MCP Tools (13)
+
+| Tool | Category | Purpose |
+| --- | --- | --- |
+| `get_sitemap` | Read | Compact summary of observed hosts, paths, methods, status codes, and query parameters |
+| `search_history` | Read | Filter history by scope, host, method, status, tag, or substring with bounded results |
+| `get_entry` | Read | Fetch a `RoundTripID` with context-safe controls (`headers_only`, `max_body_bytes`, `original`/`edited`) |
+| `diff_entries` | Read | Compare two `RoundTripID`s server-side and return compact status, header, and unified body diffs |
+| `list_scope` | Read | List Target Scope rules and recording settings |
+| `list_findings` | Read | List human- and agent-reported findings (filterable by severity/status) |
+| `list_rewrite_rules` | Read | List configured Match & Replace rules |
+| `annotate_entry` | Collab | Attach tags, notes, and highlight colors to a History `RoundTripID` (live UI update) |
+| `send_to_repeater` | Collab | Create a pre-populated Repeater tab in the Web UI for human inspection |
+| `report_finding` | Collab | Record a finding linked to concrete evidence `RoundTripID`s (live UI update) |
+| `replay_request` | Active (guarded) | Replay a historical or crafted request with overrides; logged under `agent:<name>` |
+| `fuzz_request` | Active (guarded) | Run a bounded, scope-locked `§marker§` fuzz sweep in a single tool call |
+| `add_rewrite_rule` | Active (guarded) | Add an ordered Match & Replace rule for request/response headers or bodies |
+
+---
+
+## Server Flags & Security
 
 ```bash
 ./wapty \
@@ -84,99 +189,30 @@ Open **`http://127.0.0.1:8080`** to see the request stream live into **HTTP Hist
   -ui-addr    127.0.0.1:8080 \
   -data-dir   ~/.wapty \
   -project    default \
+  -auth-token "" \
   -dev-ui-dir ""
 ```
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `-proxy-addr` | `127.0.0.1:8989` | Listen address for the MITM HTTP/HTTPS proxy |
+| `-proxy-addr` | `127.0.0.1:8989` | Listen address for the MITM HTTP/HTTPS & WebSocket proxy |
 | `-ui-addr` | `127.0.0.1:8080` | Listen address for the Web UI, `srpc` API, `/mcp`, and `/ca.crt` |
-| `-data-dir` | `~/.wapty` | Directory for CA certificate/key and SQLite project DBs |
-| `-project` | `default` | Session database selector (`default` uses `history.db`; any custom name `<name>` uses `<name>.wapty.db`) — also switchable live from the Web UI header |
-| `-auth-token` | `$WAPTY_AUTH_TOKEN` | Optional bearer token protecting `/api/*` and `/mcp` endpoints |
-| `-dev-ui-dir` | *(empty)* | Serve Web UI files from disk instead of embedded assets (useful during frontend development) |
-
-To isolate separate engagements, pass `-project acme-audit` — Wapty stores its history, scope, rewrite rules, Repeater tabs, annotations, and findings in `<data-dir>/acme-audit.wapty.db`.
-
----
-
-## Web UI Guide
-
-The Web UI (`http://127.0.0.1:8080`) organizes workflows into 10 tabs, plus header links for **Download CA Cert**, **Export HAR**, and **Export Report (.md)**:
-
-1. **HTTP History**: Live-streaming traffic table with host/method/body/in-scope filters, inline tags/notes/highlights, `agent:*` provenance badges, Original vs. Edited diff viewer, Pretty/Raw modes, inline selection quick-decode, **Copy as `curl`**, and **Send to Repeater**.
-2. **Intercept**: Toggle live interception on/off, choose request/response phases and breakpoint rules, inspect the pending queue, edit raw HTTP in place (`Ctrl+Enter` to Forward, `Ctrl+Backspace` to Drop), or **Forward All**.
-3. **Repeater**: Multi-tab manual request editor (`Ctrl+Enter` to send) with target bar (`scheme://host:port`), redirect toggle, **Log to History** checkbox, and Back/Forward send history per tab.
-4. **Fuzzer**: Define a raw HTTP template with `§marker§` placeholders, choose custom payloads, a built-in wordlist, or a number range, and stream results live with baseline length/status delta highlighting (`Interesting`).
-5. **Findings**: Track human- and AI-reported issues with severity filtering, status toggles (`open` / `confirmed` / `false_positive`), and one-click **Inspect `#ID`** jumps back to History evidence.
-6. **Site Map**: Aggregated Host → Path tree showing observed methods, status codes, hit counts, and query parameters, with one-click **+ Include Host**, **− Exclude Host**, **+ Scope**, and **Inspect**.
-7. **Target Scope**: Manage ordered Include/Exclude rules (scheme, host glob or `re:<regex>`, path prefix) and toggle **Record in-scope traffic only**.
-8. **Match & Replace**: Add ordered literal or regex header/body rewrite rules (leave Match empty on a header rule to add/set a header; leave Replace empty to strip matching headers) or load built-in presets.
-9. **Decoder**: Encode/decode Base64, URL, HTML entities, Hex, Gzip (Base64), and JWT payloads, with **Use Output as Input** for chained transforms.
-10. **AI / MCP**: View the MCP endpoint URL and client config snippets, and configure live agent guardrails (enable/disable active requests, enforce Target Scope, requests/min rate limit, and require human approval in Intercept for mutating methods).
-
----
-
-## AI Agent Integration (MCP Server)
-
-Wapty exposes an MCP server directly from the running instance so AI coding/security agents can inspect captured traffic, replay requests safely, run bounded fuzz sweeps, annotate entries, populate Repeater tabs, and file Findings that appear live in the Web UI.
-
-### Connecting via Streamable HTTP (Recommended)
-
-Point any Streamable-HTTP-capable MCP client to:
-
-```text
-http://127.0.0.1:8080/mcp
-```
-
-### Connecting via Stdio Bridge
-
-For clients that expect a stdio MCP command (e.g., Claude Desktop, Claude Code, Cursor, Codex):
-
-```json
-{
-  "mcpServers": {
-    "wapty": {
-      "command": "/path/to/wapty",
-      "args": ["mcp", "-ui", "http://127.0.0.1:8080"]
-    }
-  }
-}
-```
-
-### Available MCP Tools
-
-| Tool | Purpose |
-| --- | --- |
-| `get_sitemap` | Compact summary of observed hosts, paths, methods, status codes, and query parameters |
-| `search_history` | Filter history by scope, host, method, status, tag, or substring with bounded results |
-| `get_entry` | Fetch a `RoundTripID` with context-safe options (`headers_only`, `max_body_bytes`, `original`/`edited`) |
-| `diff_entries` | Compare two `RoundTripID`s and return a compact status, header, and unified body diff |
-| `list_scope` | List configured Target Scope rules and recording settings |
-| `list_findings` | List human- and agent-reported findings (filterable by severity/status) |
-| `list_rewrite_rules` | List configured Match & Replace rules |
-| `add_rewrite_rule` | Add a Match & Replace rule for request/response headers or bodies (guarded) |
-| `replay_request` | Replay a historical or crafted request with overrides; logged under `agent:<name>` |
-| `send_to_repeater` | Create a pre-populated Repeater tab in the Web UI for human review |
-| `annotate_entry` | Attach tags, notes, and highlight colors to a History `RoundTripID` (updates UI live) |
-| `report_finding` | Record a finding linked to concrete evidence `RoundTripID`s (updates UI live) |
-| `fuzz_request` | Run a bounded, scope-locked `§marker§` fuzz sweep in one call |
-
-### Agent Safety Guardrails
-
-Configurable live in the **AI / MCP** tab:
-- **Enforce Target Scope** (enabled by default): rejects active `replay_request` / `fuzz_request` calls targeting out-of-scope hosts.
-- **Rate Limit**: caps active agent requests per minute.
-- **Require Human Approval for Mutating Requests**: holds non-GET/HEAD/OPTIONS agent requests in the **Intercept** queue until a human forwards or drops them.
-- **Full Provenance**: every agent-originated request is recorded in History tagged with `agent:<name>`.
+| `-data-dir` | `~/.wapty` | Directory for CA certificate/key and SQLite project databases |
+| `-project` | `default` | Initial project DB (`default` → `history.db`; custom `<name>` → `<name>.wapty.db`); switchable live from the Web UI |
+| `-auth-token` | `$WAPTY_AUTH_TOKEN` | Optional bearer token protecting `/api/*` and `/mcp` (recommended whenever `-ui-addr` binds beyond `127.0.0.1`) |
+| `-dev-ui-dir` | *(empty)* | Serve Web UI files from disk instead of embedded assets |
 
 ---
 
 ## Scriptable CLI Reference
 
-All CLI subcommands communicate with a running Wapty instance (default `-ui http://127.0.0.1:8080`) and support `--json` for shell scripts and automation:
+Every CLI subcommand talks to a running Wapty instance (default `-ui http://127.0.0.1:8080`) and supports `--json` for shell pipelines and non-MCP scripts:
 
 ```bash
+# Launch an isolated Chrome profile pre-configured for Wapty
+wapty browser https://target.example
+wapty browser -dry-run
+
 # Search and inspect captured traffic
 wapty history search -host example.com -query token --json
 wapty history get 12 --json
@@ -196,11 +232,11 @@ wapty scope add -exclude -host static.example.com
 wapty findings list --json
 wapty findings add -title "Missing Auth" -severity high -evidence 12,15 -summary "Verified via replay"
 
-# Export traffic (HAR 1.2) or Findings (Markdown report with HTTP excerpts)
+# Export history (HAR 1.2) or Findings (Markdown report with HTTP excerpts)
 wapty export har    > session.har
 wapty export report > report.md
 
-# Run the MCP stdio bridge
+# Run the MCP stdio bridge (optional -token or WAPTY_AUTH_TOKEN)
 wapty mcp -ui http://127.0.0.1:8080
 ```
 
@@ -208,13 +244,13 @@ wapty mcp -ui http://127.0.0.1:8080
 
 ## Development & Testing
 
-Common tasks are provided via the root [`Makefile`](Makefile):
+Common workflows are defined in the root [`Makefile`](Makefile) and verified automatically in [GitHub Actions](.github/workflows/ci.yml):
 
 ```bash
-# Build frontend + Go packages
+# Build embedded Web UI + Go packages
 make build
 
-# Run Go unit & integration tests (with race detector) + go vet
+# Run Go unit & integration tests (with -race) + go vet
 make test-go
 
 # Run golangci-lint
@@ -223,15 +259,15 @@ make lint
 # Run Lit web component & axe-core accessibility tests in Chrome
 make test-ui
 
-# Run Playwright full-stack E2E tests against the compiled wapty binary
+# Run Playwright full-stack browser E2E suite against the compiled wapty binary
 npm --prefix e2e ci        # first time only
 make test-e2e
 
-# Run the entire test suite (Go + Lit + Playwright E2E)
+# Run everything (Go + Lit + Playwright E2E)
 make test
 
-# Regenerate sqlc Go code after modifying SQL schemas/queries
+# Regenerate sqlc Go code after editing SQL schemas/queries
 make generate
 ```
 
-For fast frontend iteration, build or watch the UI in `ui/web-client/` and launch Wapty with `-dev-ui-dir ui/web-client/dist` so changes are served directly from disk without rebuilding the Go binary.
+For rapid frontend iteration, run `make ui` (or watch in `ui/web-client/`) and launch Wapty with `-dev-ui-dir ui/web-client/dist` so UI changes reload without rebuilding the Go binary.
