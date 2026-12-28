@@ -162,53 +162,53 @@ export class WTKTable extends LitElement {
       font-variant-numeric: tabular-nums;
     }
     .m-get {
-      background: #dbeafe;
-      color: #1e40af;
+      background: var(--wapty-pill-blue-bg, #dbeafe);
+      color: var(--wapty-pill-blue-text, #1e40af);
     }
     .m-post {
-      background: #dcfce7;
-      color: #166534;
+      background: var(--wapty-pill-green-bg, #dcfce7);
+      color: var(--wapty-pill-green-text, #166534);
     }
     .m-put,
     .m-patch {
-      background: #fef3c7;
-      color: #92400e;
+      background: var(--wapty-pill-amber-bg, #fef3c7);
+      color: var(--wapty-pill-amber-text, #92400e);
     }
     .m-delete {
-      background: #fee2e2;
-      color: #991b1b;
+      background: var(--wapty-pill-red-bg, #fee2e2);
+      color: var(--wapty-pill-red-text, #991b1b);
     }
     .m-other {
-      background: #e2e8f0;
-      color: #334155;
+      background: var(--wapty-pill-gray-bg, #e2e8f0);
+      color: var(--wapty-pill-gray-text, #334155);
     }
     .s-2xx {
-      background: #dcfce7;
-      color: #166534;
+      background: var(--wapty-pill-green-bg, #dcfce7);
+      color: var(--wapty-pill-green-text, #166534);
     }
     .s-3xx {
-      background: #dbeafe;
-      color: #1e40af;
+      background: var(--wapty-pill-blue-bg, #dbeafe);
+      color: var(--wapty-pill-blue-text, #1e40af);
     }
     .s-4xx {
-      background: #fef3c7;
-      color: #92400e;
+      background: var(--wapty-pill-amber-bg, #fef3c7);
+      color: var(--wapty-pill-amber-text, #92400e);
     }
     .s-5xx {
-      background: #fee2e2;
-      color: #991b1b;
+      background: var(--wapty-pill-red-bg, #fee2e2);
+      color: var(--wapty-pill-red-text, #991b1b);
     }
     .p-agent {
-      background: #ede9fe;
-      color: #5b21b6;
+      background: var(--wapty-pill-purple-bg, #ede9fe);
+      color: var(--wapty-pill-purple-text, #5b21b6);
     }
     .p-edited {
-      background: #fef3c7;
-      color: #92400e;
+      background: var(--wapty-pill-amber-bg, #fef3c7);
+      color: var(--wapty-pill-amber-text, #92400e);
     }
     .p-interesting {
-      background: #fef3c7;
-      color: #92400e;
+      background: var(--wapty-pill-amber-bg, #fef3c7);
+      color: var(--wapty-pill-amber-text, #92400e);
     }
     .empty-state {
       padding: 40px 24px;

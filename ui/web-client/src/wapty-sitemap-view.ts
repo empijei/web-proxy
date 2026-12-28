@@ -171,22 +171,22 @@ export class WaptySitemapView extends LitElement {
       font-size: 11px;
       padding: 1px 6px;
       border-radius: 4px;
-      background: #dbeafe;
-      color: #1e40af;
+      background: var(--wapty-pill-blue-bg, #dbeafe);
+      color: var(--wapty-pill-blue-text, #1e40af);
       font-weight: 700;
     }
     .pill.m-POST {
-      background: #dcfce7;
-      color: #166534;
+      background: var(--wapty-pill-green-bg, #dcfce7);
+      color: var(--wapty-pill-green-text, #166534);
     }
     .pill.m-PUT,
     .pill.m-PATCH {
-      background: #fef3c7;
-      color: #92400e;
+      background: var(--wapty-pill-amber-bg, #fef3c7);
+      color: var(--wapty-pill-amber-text, #92400e);
     }
     .pill.m-DELETE {
-      background: #fee2e2;
-      color: #991b1b;
+      background: var(--wapty-pill-red-bg, #fee2e2);
+      color: var(--wapty-pill-red-text, #991b1b);
     }
     .params {
       font-size: 12px;
@@ -258,9 +258,19 @@ export class WaptySitemapView extends LitElement {
     );
   }
 
+  private _onSubmit = (e: Event) => {
+    e.preventDefault();
+    void this.refresh();
+  };
+
   render() {
+    const q = this.hostFilter.trim().toLowerCase();
+    const visibleHosts = q
+      ? this.hosts.filter(h => h.toLowerCase().includes(q))
+      : this.hosts;
+
     return html`
-      <div class="toolbar">
+      <form class="toolbar" @submit=${this._onSubmit}>
         <input
           type="text"
           aria-label="Filter site map by host"
@@ -281,20 +291,31 @@ export class WaptySitemapView extends LitElement {
           />
           In-scope only
         </label>
-        <button type="button" class="primary" @click=${() => this.refresh()}>
-          Refresh
-        </button>
+        <button type="submit" class="primary">Refresh</button>
+        ${this.hostFilter
+          ? html`<button
+              type="button"
+              @click=${() => {
+                this.hostFilter = '';
+                void this.refresh();
+              }}
+            >
+              Clear
+            </button>`
+          : ''}
         ${this.notice ? html`<span class="notice">${this.notice}</span>` : ''}
-      </div>
+      </form>
       ${this.errorMsg
         ? html`<div class="error">${this.errorMsg}</div>`
         : ''}
       <div class="tree">
-        ${this.hosts.length === 0
+        ${visibleHosts.length === 0
           ? html`<div class="empty">
-              No hosts recorded yet. Browse through the proxy and click Refresh.
+              ${this.hosts.length > 0
+                ? 'No hosts match your filter.'
+                : 'No hosts recorded yet. Browse through the proxy and click Refresh.'}
             </div>`
-          : this.hosts.map(host => {
+          : visibleHosts.map(host => {
               const hostEps = this.endpoints.filter(ep => ep.Host === host);
               return html`
                 <div class="host-group">

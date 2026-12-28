@@ -96,6 +96,12 @@ export class WaptyApp extends LitElement {
 
   @state() private authError = '';
 
+  @state() private creatingProject = false;
+
+  @state() private newProjectInput = '';
+
+  @state() private appError = '';
+
   private _unsubAuth?: () => void;
 
   static styles = css`
@@ -169,6 +175,45 @@ export class WaptyApp extends LitElement {
     }
     .mini-header-btn:hover {
       background: rgba(255, 255, 255, 0.16);
+    }
+    .new-project-form {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .new-project-input {
+      font-family: inherit;
+      font-size: 11.5px;
+      padding: 3px 7px;
+      width: 130px;
+      border-radius: 5px;
+      background: rgba(15, 23, 42, 0.75);
+      border: 1px solid rgba(148, 163, 184, 0.45);
+      color: #f8fafc;
+    }
+    .new-project-input::placeholder {
+      color: #94a3b8;
+    }
+    .app-error-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 6px 16px;
+      background: var(--wapty-danger-bg, #fef2f2);
+      border-bottom: 1px solid var(--wapty-danger-border, #fca5a5);
+      color: var(--wapty-danger, #b91c1c);
+      font-size: 12.5px;
+    }
+    .app-error-bar button {
+      font-family: inherit;
+      font-size: 11.5px;
+      padding: 2px 8px;
+      border-radius: 4px;
+      border: 1px solid var(--wapty-danger-border, #fca5a5);
+      background: transparent;
+      color: inherit;
+      cursor: pointer;
     }
     .ai-pill {
       font-family: inherit;
@@ -271,8 +316,18 @@ export class WaptyApp extends LitElement {
     }
   `;
 
+  private _onWindowKeyDown = (e: KeyboardEvent) => {
+    if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.key >= '1' && e.key <= '9') {
+      const idx = parseInt(e.key, 10) - 1;
+      e.preventDefault();
+      this._activateTab(idx);
+    }
+  };
+
   connectedCallback() {
     super.connectedCallback();
+    window.addEventListener('keydown', this._onWindowKeyDown);
     this._unsubAuth = onAuthRequired(() => {
       this.authRequired = true;
     });
@@ -298,6 +353,7 @@ export class WaptyApp extends LitElement {
 
   disconnectedCallback() {
     super.disconnectedCallback();
+    window.removeEventListener('keydown', this._onWindowKeyDown);
     this._unsubAuth?.();
     this._unsubAuth = undefined;
   }
@@ -355,30 +411,48 @@ export class WaptyApp extends LitElement {
   private async _switchProject(name: string) {
     const trimmed = name.trim();
     if (!trimmed || trimmed === this.projectName) return;
+    this.appError = '';
     try {
       await switchProjectSession({ ProjectName: trimmed });
       window.location.reload();
-    } catch {
-      // ignore
+    } catch (err) {
+      this.appError =
+        err instanceof Error ? err.message : 'Failed to switch project';
     }
   }
 
-  private async _promptNewProject() {
-    const name = window.prompt('Enter new project name (e.g. acme-audit):');
-    if (name && name.trim()) {
-      await this._switchProject(name.trim());
-    }
+  private _openNewProjectForm() {
+    this.creatingProject = true;
+    this.newProjectInput = '';
+    this.appError = '';
+    void this.updateComplete.then(() => {
+      const input = this.shadowRoot?.querySelector(
+        '.new-project-input',
+      ) as HTMLInputElement | null;
+      input?.focus();
+    });
+  }
+
+  private async _submitNewProject(e: Event) {
+    e.preventDefault();
+    const name = this.newProjectInput.trim();
+    if (!name) return;
+    this.creatingProject = false;
+    this.newProjectInput = '';
+    await this._switchProject(name);
   }
 
   private async _toggleAIReadOnly() {
     if (!this.agentGuardrails) return;
+    this.appError = '';
     try {
       this.agentGuardrails = await setAgentGuardrails({
         ...this.agentGuardrails,
         ActiveRequestsEnabled: !this.agentGuardrails.ActiveRequestsEnabled,
       });
-    } catch {
-      // ignore
+    } catch (err) {
+      this.appError =
+        err instanceof Error ? err.message : 'Failed to update AI guardrails';
     }
   }
 
@@ -439,11 +513,8 @@ export class WaptyApp extends LitElement {
     void scopeView?.refresh();
   };
 
-  private _onTabChange = (e: CustomEvent<{ index: number }>) => {
-    if (e.target !== this.shadowRoot?.querySelector('wtk-tabs')) {
-      return;
-    }
-    this.activeTabIndex = e.detail.index;
+  private _activateTab(index: number) {
+    this.activeTabIndex = index;
     const tabsEl = this.shadowRoot?.querySelector('wtk-tabs') as WTKTabs | null;
     if (this.activeTabIndex === REPEATER_TAB_INDEX && this.autoConnect) {
       const repView = tabsEl?.shadowRoot?.querySelector(
@@ -456,6 +527,13 @@ export class WaptyApp extends LitElement {
       ) as WaptySitemapView | null;
       void smView?.refresh();
     }
+  }
+
+  private _onTabChange = (e: CustomEvent<{ index: number }>) => {
+    if (e.target !== this.shadowRoot?.querySelector('wtk-tabs')) {
+      return;
+    }
+    this._activateTab(e.detail.index);
   };
 
   private _onSendToRepeater = async (e: CustomEvent<SendToRepeaterDetail>) => {
@@ -509,6 +587,7 @@ export class WaptyApp extends LitElement {
         content: () =>
           html`<wapty-history-view
             .autoConnect=${this.autoConnect}
+            .proxyAddr=${this.proxyAddr}
             .scopeRules=${this.scopeRules}
           ></wapty-history-view>`,
       },
@@ -617,14 +696,54 @@ export class WaptyApp extends LitElement {
                 </option>`,
             )}
           </select>
-          <button
-            type="button"
-            class="mini-header-btn"
-            aria-label="New project"
-            @click=${this._promptNewProject}
-          >
-            + Project
-          </button>
+          ${this.creatingProject
+            ? html`
+                <form
+                  class="new-project-form"
+                  @submit=${this._submitNewProject}
+                >
+                  <input
+                    class="new-project-input"
+                    type="text"
+                    aria-label="New project name"
+                    placeholder="e.g. acme-audit"
+                    .value=${this.newProjectInput}
+                    @input=${(e: Event) => {
+                      this.newProjectInput = (
+                        e.target as HTMLInputElement
+                      ).value;
+                    }}
+                    @keydown=${(e: KeyboardEvent) => {
+                      if (e.key === 'Escape') {
+                        this.creatingProject = false;
+                        this.newProjectInput = '';
+                      }
+                    }}
+                  />
+                  <button type="submit" class="mini-header-btn">Create</button>
+                  <button
+                    type="button"
+                    class="mini-header-btn"
+                    @click=${() => {
+                      this.creatingProject = false;
+                      this.newProjectInput = '';
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </form>
+              `
+            : html`
+                <button
+                  type="button"
+                  class="mini-header-btn"
+                  aria-label="New project"
+                  title="Create or switch to a named project database"
+                  @click=${this._openNewProjectForm}
+                >
+                  + Project
+                </button>
+              `}
           ${this.agentGuardrails
             ? html`
                 <button
@@ -633,6 +752,7 @@ export class WaptyApp extends LitElement {
                     ? ''
                     : 'readonly'}"
                   aria-label="Toggle AI agent active requests"
+                  title="Toggle whether AI agents can send active HTTP requests via MCP"
                   @click=${this._toggleAIReadOnly}
                 >
                   ${this.agentGuardrails.ActiveRequestsEnabled
@@ -649,17 +769,28 @@ export class WaptyApp extends LitElement {
           <button
             type="button"
             aria-label="Copy browser launch command"
+            title="Copy Chrome launch command preconfigured for this proxy (${this
+              .proxyAddr}) and CA"
             @click=${this._copyBrowserCmd}
           >
             ${this.copiedBrowserCmd ? 'Copied Cmd!' : 'Browser Cmd'}
           </button>
-          <a href="${EXPORT_HAR_PATH}" download="wapty-history.har"
+          <a
+            href="${EXPORT_HAR_PATH}"
+            download="wapty-history.har"
+            title="Export captured HTTP history as HAR 1.2 JSON"
             >Export HAR</a
           >
-          <a href="${EXPORT_REPORT_PATH}" download="wapty-report.md"
+          <a
+            href="${EXPORT_REPORT_PATH}"
+            download="wapty-report.md"
+            title="Export findings and summary as Markdown report"
             >Export Report (.md)</a
           >
-          <a href="${CA_CERT_PATH}" download="wapty-ca.crt"
+          <a
+            href="${CA_CERT_PATH}"
+            download="wapty-ca.crt"
+            title="Download Wapty root CA certificate to trust HTTPS interception"
             >Download CA (.crt)</a
           >
           ${this.authEnabled
@@ -667,6 +798,7 @@ export class WaptyApp extends LitElement {
                 <button
                   type="button"
                   aria-label="Lock session"
+                  title="Clear session cookie and require bearer token"
                   @click=${this._lockSession}
                 >
                   Lock
@@ -676,12 +808,28 @@ export class WaptyApp extends LitElement {
           <button
             type="button"
             aria-label="Toggle color theme"
+            title="Switch between light and dark theme (Alt+1..9 switches tabs)"
             @click=${this._toggleTheme}
           >
             ${this.theme === 'dark' ? '☀ Light' : '☾ Dark'}
           </button>
         </div>
       </header>
+      ${this.appError
+        ? html`
+            <div class="app-error-bar" role="alert">
+              <span>${this.appError}</span>
+              <button
+                type="button"
+                @click=${() => {
+                  this.appError = '';
+                }}
+              >
+                Dismiss
+              </button>
+            </div>
+          `
+        : ''}
       ${this.authRequired
         ? html`
             <form

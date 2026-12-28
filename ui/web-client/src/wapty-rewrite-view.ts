@@ -165,12 +165,12 @@ export class WaptyRewriteView extends LitElement {
       text-transform: uppercase;
     }
     .pill.request {
-      background: #dbeafe;
-      color: #1e40af;
+      background: var(--wapty-pill-blue-bg, #dbeafe);
+      color: var(--wapty-pill-blue-text, #1e40af);
     }
     .pill.response {
-      background: #dcfce7;
-      color: #166534;
+      background: var(--wapty-pill-green-bg, #dcfce7);
+      color: var(--wapty-pill-green-text, #166534);
     }
     .pill.target {
       background: var(--wapty-surface-alt, #f8fafc);
@@ -229,6 +229,7 @@ export class WaptyRewriteView extends LitElement {
   }
 
   private async _toggle(id: number, enabled: boolean) {
+    this.errorMsg = '';
     try {
       await toggleRewriteRule({ ID: id, Enabled: enabled });
       await this.refresh();
@@ -239,6 +240,7 @@ export class WaptyRewriteView extends LitElement {
   }
 
   private async _delete(id: number) {
+    this.errorMsg = '';
     try {
       await deleteRewriteRule({ ID: id });
       await this.refresh();

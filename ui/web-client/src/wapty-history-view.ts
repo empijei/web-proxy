@@ -110,6 +110,8 @@ function toTableRow(m: HistoryMetadataResponse, ann?: Annotation): RowData {
 export class WaptyHistoryView extends LitElement {
   @property({ type: Boolean }) autoConnect = true;
 
+  @property({ type: String }) proxyAddr = '127.0.0.1:8989';
+
   @property({ attribute: false }) scopeRules: ScopeRule[] = [];
 
   @state() private liveEntries: HistoryMetadataResponse[] = [];
@@ -168,6 +170,10 @@ export class WaptyHistoryView extends LitElement {
   @state() private noteTextInput = '';
 
   @state() private noteColorInput = '';
+
+  @state() private toastMsg = '';
+
+  private _toastTimer?: number;
 
   private readonly entryCache = new Map<number, HistoryEntryResponse>();
 
@@ -271,6 +277,14 @@ export class WaptyHistoryView extends LitElement {
     }
     .dot.error {
       background: #dc2626;
+    }
+    .toast-pill {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: var(--wapty-pill-green-bg, #dcfce7);
+      color: var(--wapty-pill-green-text, #166534);
     }
     .error-banner {
       padding: 6px 12px;
@@ -401,15 +415,15 @@ export class WaptyHistoryView extends LitElement {
     }
     .diff-added {
       background: var(--wapty-hl-green, #dcfce7);
-      color: #166534;
+      color: var(--wapty-pill-green-text, #166534);
     }
     .diff-removed {
       background: var(--wapty-hl-red, #fee2e2);
-      color: #991b1b;
+      color: var(--wapty-pill-red-text, #991b1b);
     }
     .diff-changed {
       background: var(--wapty-hl-yellow, #fef9c3);
-      color: #92400e;
+      color: var(--wapty-pill-amber-text, #92400e);
     }
     .diff-section-title {
       margin-top: 6px;
@@ -420,14 +434,71 @@ export class WaptyHistoryView extends LitElement {
     this.contextMenu = null;
   };
 
+  private _onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      if (this.contextMenu) {
+        this.contextMenu = null;
+        return;
+      }
+      if (this.diffResult) {
+        this.diffResult = null;
+        this.compareBaseId = null;
+      }
+      return;
+    }
+    if (
+      e.key === '/' &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      this.offsetParent !== null
+    ) {
+      const target = e.composedPath()[0];
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const searchInput = this.shadowRoot?.querySelector(
+        'input[type="search"]',
+      ) as HTMLInputElement | null;
+      if (searchInput) {
+        e.preventDefault();
+        searchInput.focus();
+        searchInput.select();
+      }
+    }
+  };
+
+  private _showToast(msg: string) {
+    this.toastMsg = msg;
+    if (this._toastTimer !== undefined) {
+      window.clearTimeout(this._toastTimer);
+    }
+    this._toastTimer = window.setTimeout(() => {
+      this.toastMsg = '';
+      this._toastTimer = undefined;
+    }, 2200);
+  }
+
   disconnectedCallback() {
     super.disconnectedCallback();
     window.removeEventListener('click', this._closeContextMenu);
+    window.removeEventListener('keydown', this._onKeyDown);
+    if (this._toastTimer !== undefined) {
+      window.clearTimeout(this._toastTimer);
+      this._toastTimer = undefined;
+    }
   }
 
   connectedCallback() {
     super.connectedCallback();
     window.addEventListener('click', this._closeContextMenu);
+    window.addEventListener('keydown', this._onKeyDown);
     if (!this.sse) {
       this.sse = new SSEController<
         HistoryMetadataResponse,
@@ -615,8 +686,8 @@ export class WaptyHistoryView extends LitElement {
     this.contextMenu = {
       id: e.detail.id,
       meta,
-      x: Math.min(e.detail.clientX, window.innerWidth - 210),
-      y: Math.min(e.detail.clientY, window.innerHeight - 280),
+      x: e.detail.clientX,
+      y: e.detail.clientY,
     };
   }
 
@@ -640,30 +711,45 @@ export class WaptyHistoryView extends LitElement {
   }
 
   private async _quickScope(host: string, exclude: boolean) {
-    await addScopeRule({
-      Exclude: exclude,
-      Scheme: '',
-      HostPattern: host,
-      PathPrefix: '',
-    });
-    this.dispatchEvent(
-      new CustomEvent('scope-refresh', { bubbles: true, composed: true }),
-    );
+    try {
+      await addScopeRule({
+        Exclude: exclude,
+        Scheme: '',
+        HostPattern: host,
+        PathPrefix: '',
+      });
+      this.dispatchEvent(
+        new CustomEvent('scope-refresh', { bubbles: true, composed: true }),
+      );
+      this._showToast(exclude ? `Excluded ${host}` : `Included ${host}`);
+    } catch (err) {
+      this.entryError =
+        err instanceof Error ? err.message : 'Failed to update scope';
+    }
   }
 
   private async _quickHighlight(id: number, color: string) {
-    const existing = this.annotations.get(id);
-    if (!color && !existing?.Note && !(existing?.Tags?.length)) {
-      await deleteAnnotation({ RoundTripID: id });
-      return;
+    try {
+      const existing = this.annotations.get(id);
+      if (!color && !existing?.Note && !(existing?.Tags?.length)) {
+        await deleteAnnotation({ RoundTripID: id });
+        this._showToast(`Cleared highlight on #${id}`);
+        return;
+      }
+      await upsertAnnotation({
+        RoundTripID: id,
+        Tags: existing?.Tags ?? [],
+        Note: existing?.Note ?? '',
+        Color: color,
+        Author: 'human',
+      });
+      this._showToast(
+        color ? `Highlighted #${id} ${color}` : `Cleared highlight on #${id}`,
+      );
+    } catch (err) {
+      this.entryError =
+        err instanceof Error ? err.message : 'Failed to update highlight';
     }
-    await upsertAnnotation({
-      RoundTripID: id,
-      Tags: existing?.Tags ?? [],
-      Note: existing?.Note ?? '',
-      Color: color,
-      Author: 'human',
-    });
   }
 
   private async _copyEntryCurl(id: number) {
@@ -677,6 +763,7 @@ export class WaptyHistoryView extends LitElement {
       await navigator.clipboard.writeText(
         buildCurlCommand(raw, entry.Metadata.Scheme),
       );
+      this._showToast(`Copied #${id} as curl`);
     } catch {
       // ignore clipboard errors
     }
@@ -689,17 +776,24 @@ export class WaptyHistoryView extends LitElement {
       .split(',')
       .map(t => t.trim())
       .filter(Boolean);
-    if (tags.length === 0 && !this.noteTextInput.trim() && !this.noteColorInput) {
-      await deleteAnnotation({ RoundTripID: this.selectedId });
-      return;
+    try {
+      if (tags.length === 0 && !this.noteTextInput.trim() && !this.noteColorInput) {
+        await deleteAnnotation({ RoundTripID: this.selectedId });
+        this._showToast(`Cleared note on #${this.selectedId}`);
+        return;
+      }
+      await upsertAnnotation({
+        RoundTripID: this.selectedId,
+        Tags: tags,
+        Note: this.noteTextInput.trim(),
+        Color: this.noteColorInput,
+        Author: 'human',
+      });
+      this._showToast(`Saved note on #${this.selectedId}`);
+    } catch (err) {
+      this.entryError =
+        err instanceof Error ? err.message : 'Failed to save annotation';
     }
-    await upsertAnnotation({
-      RoundTripID: this.selectedId,
-      Tags: tags,
-      Note: this.noteTextInput.trim(),
-      Color: this.noteColorInput,
-      Author: 'human',
-    });
   }
 
   private _sendToRepeater() {
@@ -874,6 +968,9 @@ export class WaptyHistoryView extends LitElement {
               : 'Compare'}
         </button>
 
+        ${this.toastMsg
+          ? html`<span class="toast-pill" role="status">${this.toastMsg}</span>`
+          : ''}
         <div class="status-pill">
           <span class="dot ${sseStatus}"></span>
           <span>
@@ -1002,7 +1099,7 @@ ${this.diffResult.ResponseBodyDiff.map(
               .selectedId=${this.selectedId}
               .emptyMessage=${isSearchMode
                 ? 'No matching requests found.'
-                : 'No traffic captured yet. Configure your browser proxy to 127.0.0.1:8989 (and trust /ca.crt), or send a request from Repeater.'}
+                : `No traffic captured yet. Configure your browser proxy to ${this.proxyAddr} (and trust /ca.crt), or send a request from Repeater.`}
               @row-select=${this._onRowSelect}
               @row-contextmenu=${this._onRowContextMenu}
             ></wtk-table>
@@ -1044,8 +1141,19 @@ ${this.diffResult.ResponseBodyDiff.map(
               class="context-menu"
               ${ref(el => {
                 if (el instanceof HTMLElement && this.contextMenu) {
-                  el.style.left = `${this.contextMenu.x}px`;
-                  el.style.top = `${this.contextMenu.y}px`;
+                  const rect = el.getBoundingClientRect();
+                  const w = rect.width || 210;
+                  const h = rect.height || 300;
+                  const left = Math.max(
+                    8,
+                    Math.min(this.contextMenu.x, window.innerWidth - w - 8),
+                  );
+                  const top = Math.max(
+                    8,
+                    Math.min(this.contextMenu.y, window.innerHeight - h - 8),
+                  );
+                  el.style.left = `${left}px`;
+                  el.style.top = `${top}px`;
                 }
               })}
               @click=${(e: Event) => e.stopPropagation()}
@@ -1112,7 +1220,10 @@ ${this.diffResult.ResponseBodyDiff.map(
                   const m = this.contextMenu!.meta;
                   const u = `${m.Scheme}://${m.Host}${m.PathAndQuery}`;
                   this.contextMenu = null;
-                  void navigator.clipboard.writeText(u);
+                  void navigator.clipboard
+                    .writeText(u)
+                    .then(() => this._showToast('Copied URL'))
+                    .catch(() => {});
                 }}
               >
                 Copy URL

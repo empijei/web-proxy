@@ -166,24 +166,24 @@ export class WaptyRepeaterPane extends LitElement {
       font-weight: 600;
     }
     .pill.s-2xx {
-      background: #dcfce7;
-      border-color: #86efac;
-      color: #166534;
+      background: var(--wapty-pill-green-bg, #dcfce7);
+      border-color: transparent;
+      color: var(--wapty-pill-green-text, #166534);
     }
     .pill.s-3xx {
-      background: #dbeafe;
-      border-color: #93c5fd;
-      color: #1e40af;
+      background: var(--wapty-pill-blue-bg, #dbeafe);
+      border-color: transparent;
+      color: var(--wapty-pill-blue-text, #1e40af);
     }
     .pill.s-4xx {
-      background: #fef3c7;
-      border-color: #fcd34d;
-      color: #92400e;
+      background: var(--wapty-pill-amber-bg, #fef3c7);
+      border-color: transparent;
+      color: var(--wapty-pill-amber-text, #92400e);
     }
     .pill.s-5xx {
-      background: #fee2e2;
-      border-color: #fca5a5;
-      color: #991b1b;
+      background: var(--wapty-pill-red-bg, #fee2e2);
+      border-color: transparent;
+      color: var(--wapty-pill-red-text, #991b1b);
     }
     .error-banner {
       padding: 6px 12px;

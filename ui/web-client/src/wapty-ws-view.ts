@@ -58,6 +58,8 @@ export class WaptyWSView extends LitElement {
 
   @state() private selectedId: number | null = null;
 
+  @state() private copiedPayload = false;
+
   private sse?: SSEController<WSMessage, WSListRequest>;
 
   static styles = css`
@@ -122,6 +124,36 @@ export class WaptyWSView extends LitElement {
       display: flex;
       align-items: center;
       gap: 10px;
+      flex-wrap: wrap;
+    }
+    .dir-pill {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 1px 7px;
+      border-radius: 4px;
+      background: var(--wapty-pill-blue-bg, #dbeafe);
+      color: var(--wapty-pill-blue-text, #1e40af);
+    }
+    .dir-pill.s2c {
+      background: var(--wapty-pill-green-bg, #dcfce7);
+      color: var(--wapty-pill-green-text, #166534);
+    }
+    button {
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border: 1px solid var(--wapty-border-strong, #cbd5e1);
+      border-radius: 5px;
+      background: var(--wapty-surface, #ffffff);
+      color: var(--wapty-text, #0f172a);
+      cursor: pointer;
+    }
+    button:hover {
+      background: var(--wapty-surface-hover, #f1f5f9);
+    }
+    .detail-spacer {
+      flex: 1;
     }
     .detail-body {
       flex: 1;
@@ -177,6 +209,19 @@ export class WaptyWSView extends LitElement {
     return this.messages.find(m => m.ID === this.selectedId) ?? null;
   }
 
+  private async _copyPayload(text: string) {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      this.copiedPayload = true;
+      window.setTimeout(() => {
+        this.copiedPayload = false;
+      }, 1500);
+    } catch {
+      this.copiedPayload = false;
+    }
+  }
+
   render() {
     const filtered = this._filtered;
     const rows: RowData[] = filtered.map(m => ({
@@ -213,6 +258,17 @@ export class WaptyWSView extends LitElement {
           <option value="client->server">client → server</option>
           <option value="server->client">server → client</option>
         </select>
+        ${this.hostFilter || this.dirFilter
+          ? html`<button
+              type="button"
+              @click=${() => {
+                this.hostFilter = '';
+                this.dirFilter = '';
+              }}
+            >
+              Clear
+            </button>`
+          : ''}
         <span class="status-pill">
           Frames: ${filtered.length} / ${this.messages.length}
         </span>
@@ -236,9 +292,26 @@ export class WaptyWSView extends LitElement {
               ? html`
                   <div class="detail-bar">
                     <span>#${sel.ID}</span>
-                    <span>${sel.Direction}</span>
+                    <span
+                      class="dir-pill ${sel.Direction === 'server->client'
+                        ? 's2c'
+                        : ''}"
+                      >${sel.Direction === 'server->client'
+                        ? 'server → client'
+                        : 'client → server'}</span
+                    >
                     <span>${sel.Host}${sel.Path}</span>
                     <span>${sel.Opcode} · ${sel.PayloadSize} B</span>
+                    <span class="detail-spacer"></span>
+                    <button
+                      type="button"
+                      @click=${() =>
+                        this._copyPayload(
+                          prettyPayload(sel.Payload, sel.IsBinary),
+                        )}
+                    >
+                      ${this.copiedPayload ? 'Copied' : 'Copy Payload'}
+                    </button>
                   </div>
                   <pre class="detail-body">
 ${prettyPayload(sel.Payload, sel.IsBinary)}</pre

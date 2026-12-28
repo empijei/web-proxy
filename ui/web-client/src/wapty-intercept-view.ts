@@ -257,12 +257,12 @@ export class WaptyInterceptView extends LitElement {
       text-transform: uppercase;
       padding: 1px 6px;
       border-radius: 4px;
-      background: #dbeafe;
-      color: #1e40af;
+      background: var(--wapty-pill-blue-bg, #dbeafe);
+      color: var(--wapty-pill-blue-text, #1e40af);
     }
     .phase-pill.response {
-      background: #dcfce7;
-      color: #166534;
+      background: var(--wapty-pill-green-bg, #dcfce7);
+      color: var(--wapty-pill-green-text, #166534);
     }
     .queue-url {
       font-size: 12px;

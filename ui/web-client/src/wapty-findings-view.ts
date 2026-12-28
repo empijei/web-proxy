@@ -220,13 +220,13 @@ export class WaptyFindingsView extends LitElement {
       font-size: 11px;
       padding: 2px 8px;
       border-radius: 999px;
-      background: #dbeafe;
-      color: #1e40af;
+      background: var(--wapty-pill-blue-bg, #dbeafe);
+      color: var(--wapty-pill-blue-text, #1e40af);
       font-weight: 600;
     }
     .author-pill.agent {
-      background: #ede9fe;
-      color: #5b21b6;
+      background: var(--wapty-pill-purple-bg, #ede9fe);
+      color: var(--wapty-pill-purple-text, #5b21b6);
     }
     .summary {
       margin: 0;

@@ -165,12 +165,12 @@ export class WaptyScopeView extends LitElement {
       text-transform: uppercase;
     }
     .pill.include {
-      background: #dcfce7;
-      color: #166534;
+      background: var(--wapty-pill-green-bg, #dcfce7);
+      color: var(--wapty-pill-green-text, #166534);
     }
     .pill.exclude {
-      background: #fee2e2;
-      color: #991b1b;
+      background: var(--wapty-pill-red-bg, #fee2e2);
+      color: var(--wapty-pill-red-text, #991b1b);
     }
     .empty {
       color: var(--wapty-text-muted, #475569);
@@ -342,8 +342,10 @@ export class WaptyScopeView extends LitElement {
         : ''}
       ${this.rules.length === 0
         ? html`<div class="empty">
-            No scope rules defined — all traffic is currently considered in
-            scope.
+            No scope rules defined — proxy history records all traffic, while AI
+            agent active requests (<code>replay_request</code>,
+            <code>fuzz_request</code>) stay blocked until you add an Include
+            rule.
           </div>`
         : html`
             <table>
