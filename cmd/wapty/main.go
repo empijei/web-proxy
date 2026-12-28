@@ -1,9 +1,10 @@
-// Package main runs WAPTY.
+// Package main runs the Wapty proxy server, MCP stdio bridge, and CLI.
 package main
 
 import (
 	"context"
 	"flag"
+	"fmt"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -14,6 +15,23 @@ import (
 )
 
 func main() {
+	if err := runMain(); err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		os.Exit(1)
+	}
+}
+
+func runMain() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if len(os.Args) > 1 && isSubcommand(os.Args[1]) {
+		if err := runCLI(ctx, os.Args[1], os.Args[2:]); err != nil {
+			return fmt.Errorf("wapty %s: %w", os.Args[1], err)
+		}
+		return nil
+	}
+
 	home, err := os.UserHomeDir()
 	if err != nil {
 		l.Fatalf("Resolve user home dir: %v", err)
@@ -31,10 +49,8 @@ func main() {
 		l.Fatalf("Create data dir %q: %v", cfg.DataDir, err)
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
 	if err := wapty.Run(ctx, cfg); err != nil {
-		l.Fatalf("Wapty exited with error: %v", err)
+		return fmt.Errorf("wapty exited with error: %w", err)
 	}
+	return nil
 }

@@ -13,9 +13,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/empijei/web-proxy/agent"
+	"github.com/empijei/web-proxy/collab"
 	"github.com/empijei/web-proxy/history"
 	"github.com/empijei/web-proxy/intercept"
 	l "github.com/empijei/web-proxy/log"
+	"github.com/empijei/web-proxy/mcp"
 	"github.com/empijei/web-proxy/proxy"
 	"github.com/empijei/web-proxy/repeater"
 	"github.com/empijei/web-proxy/scope"
@@ -109,15 +112,35 @@ func Run(ctx context.Context, cfg Config) error {
 	p.Intercept(ie.MiddleWare())
 	p.Intercept(r.MiddleWare())
 
-	rep, err := repeater.NewService(ctx, db, r, func() ui.RoundTripID {
+	allocID := func() ui.RoundTripID {
 		return p.NewRoundTrip().ID
-	})
+	}
+
+	rep, err := repeater.NewService(ctx, db, r, allocID)
 	if err != nil {
 		return fmt.Errorf("create repeater service: %w", err)
 	}
 
+	col, err := collab.NewService(ctx, db)
+	if err != nil {
+		return fmt.Errorf("create collab service: %w", err)
+	}
+	defer col.Stop()
+
+	ag := agent.NewService(r, sm, ie, allocID)
+	mcpSrv := mcp.NewServer(r, sm, rep, col, ag)
+
 	uiMux := http.NewServeMux()
-	api.Setup(ctx, uiMux, r, sm, ie, rep, cert)
+	api.Setup(ctx, uiMux, api.Services{
+		History:   r,
+		Scope:     sm,
+		Intercept: ie,
+		Repeater:  rep,
+		Collab:    col,
+		Agent:     ag,
+		MCP:       mcpSrv,
+		CACertPEM: cert,
+	})
 	uiMux.Handle("/", ui.StaticHandler(cfg.DevUIDir))
 
 	var lc net.ListenConfig
@@ -147,6 +170,7 @@ func Run(ctx context.Context, cfg Config) error {
 
 	l.Infof("Proxy listening on http://%s", proxyLn.Addr().String())
 	l.Infof("UI listening on http://%s", uiLn.Addr().String())
+	l.Infof("MCP Streamable HTTP endpoint at http://%s%s", uiLn.Addr().String(), ui.MCPPath)
 	l.Infof("CA certificate available at http://%s%s (or http://%s%s via proxy)",
 		uiLn.Addr().String(), ui.CACertPath, magicProxyHost, ui.CACertPath)
 

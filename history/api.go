@@ -73,4 +73,8 @@ func (r *Recorder) RegisterAPI(ctx context.Context, mux srpc.Mux) {
 	ui.HistorySearchEP.Register(mux, func(ctx context.Context, req ui.HistorySearchRequest) (ui.HistorySearchResponse, error) {
 		return r.Search(ctx, req)
 	})
+
+	ui.HistorySitemapEP.Register(mux, func(ctx context.Context, req ui.HistorySitemapRequest) (ui.HistorySitemapResponse, error) {
+		return r.Sitemap(ctx, req)
+	})
 }

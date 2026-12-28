@@ -25,7 +25,10 @@ func TestCACertDownload(t *testing.T) {
 
 	wantPEM := []byte("-----BEGIN CERTIFICATE-----\nFAKE\n-----END CERTIFICATE-----\n")
 	mux := http.NewServeMux()
-	api.Setup(ctx, mux, r, nil, nil, nil, wantPEM)
+	api.Setup(ctx, mux, api.Services{
+		History:   r,
+		CACertPEM: wantPEM,
+	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 

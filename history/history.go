@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httputil"
+	"net/url"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -219,6 +221,120 @@ func (r *Recorder) Search(ctx context.Context, req ui.HistorySearchRequest) (ui.
 	return ui.HistorySearchResponse{
 		Entries: entries,
 		HasMore: hasMore,
+	}, nil
+}
+
+type sitemapAgg struct {
+	ep           ui.SitemapEndpoint
+	methods      map[string]struct{}
+	statuses     map[int]struct{}
+	params       map[string]struct{}
+	contentTypes map[string]struct{}
+}
+
+func (a *sitemapAgg) addRow(row historydb.HistoryEntry, rawQuery string) {
+	a.ep.Count++
+	id := ui.RoundTripID(row.ID) //nolint:gosec // IDs are non-negative.
+	if id > a.ep.LastSeenID {
+		a.ep.LastSeenID = id
+	}
+	if row.RequestEdited || row.ResponseEdited {
+		a.ep.HasEditedData = true
+	}
+	if row.Method != "" {
+		a.methods[row.Method] = struct{}{}
+	}
+	if row.StatusCode > 0 {
+		a.statuses[int(row.StatusCode)] = struct{}{}
+	}
+	if ct := strings.TrimSpace(strings.Split(row.ContentType, ";")[0]); ct != "" {
+		a.contentTypes[ct] = struct{}{}
+	}
+	if rawQuery != "" {
+		if vals, err := url.ParseQuery(rawQuery); err == nil {
+			for param := range vals {
+				a.params[param] = struct{}{}
+			}
+		}
+	}
+}
+
+func (a *sitemapAgg) finalize() ui.SitemapEndpoint {
+	for m := range a.methods {
+		a.ep.Methods = append(a.ep.Methods, m)
+	}
+	slices.Sort(a.ep.Methods)
+	for st := range a.statuses {
+		a.ep.StatusCodes = append(a.ep.StatusCodes, st)
+	}
+	slices.Sort(a.ep.StatusCodes)
+	for p := range a.params {
+		a.ep.QueryParams = append(a.ep.QueryParams, p)
+	}
+	slices.Sort(a.ep.QueryParams)
+	for ct := range a.contentTypes {
+		a.ep.ContentTypes = append(a.ep.ContentTypes, ct)
+	}
+	slices.Sort(a.ep.ContentTypes)
+	return a.ep
+}
+
+// Sitemap returns a compact deduplicated endpoint summary grouped by (scheme, host, path).
+func (r *Recorder) Sitemap(ctx context.Context, req ui.HistorySitemapRequest) (ui.HistorySitemapResponse, error) {
+	rows, err := r.queries.ListEntries(ctx)
+	if err != nil {
+		return ui.HistorySitemapResponse{}, fmt.Errorf("list entries for sitemap: %w", err)
+	}
+
+	r.mu.RLock()
+	scopeCheck := r.scopeCheck
+	r.mu.RUnlock()
+
+	type epKey struct{ scheme, host, path string }
+	hostSet := map[string]struct{}{}
+	aggMap := map[epKey]*sitemapAgg{}
+	var order []epKey
+	hostFilter := strings.ToLower(strings.TrimSpace(req.Host))
+
+	for _, row := range rows {
+		if hostFilter != "" && !strings.Contains(strings.ToLower(row.Host), hostFilter) {
+			continue
+		}
+		reqPath, rawQuery, _ := strings.Cut(row.PathAndQuery, "?")
+		if req.InScopeOnly && scopeCheck != nil && !scopeCheck(row.Scheme, row.Host, reqPath) {
+			continue
+		}
+		hostSet[row.Host] = struct{}{}
+		k := epKey{scheme: row.Scheme, host: row.Host, path: reqPath}
+		agg, ok := aggMap[k]
+		if !ok {
+			agg = &sitemapAgg{
+				ep:           ui.SitemapEndpoint{Scheme: row.Scheme, Host: row.Host, Path: reqPath},
+				methods:      map[string]struct{}{},
+				statuses:     map[int]struct{}{},
+				params:       map[string]struct{}{},
+				contentTypes: map[string]struct{}{},
+			}
+			aggMap[k] = agg
+			order = append(order, k)
+		}
+		agg.addRow(row, rawQuery)
+	}
+
+	hosts := make([]string, 0, len(hostSet))
+	for h := range hostSet {
+		hosts = append(hosts, h)
+	}
+	slices.Sort(hosts)
+
+	endpoints := make([]ui.SitemapEndpoint, 0, len(order))
+	for _, k := range order {
+		endpoints = append(endpoints, aggMap[k].finalize())
+	}
+
+	return ui.HistorySitemapResponse{
+		Hosts:     hosts,
+		Endpoints: endpoints,
 	}, nil
 }
 

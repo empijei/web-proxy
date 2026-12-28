@@ -84,33 +84,33 @@ Incremental, workable MVPs to evolve **Wapty** into a minimal Burp Suite replace
 **Outcome**: Human pentesters and AI agents (Claude Code, Antigravity, Codex, Gemini CLI, custom scripts) collaborate in real time against the same live proxy, SQLite history, Repeater, and Findings list—with explicit safety guardrails.
 
 ### Shared Collaboration Model (Backend + SQLite/`sqlc`)
-- [ ] Add `annotations` table (`RoundTripID`, tags, freeform note, highlight color, author) + `srpc` endpoints and live SSE updates.
-- [ ] Add `findings` table (id, title, severity, status `open|confirmed|false_positive`, summary, evidence `RoundTripID`s, reproduction request, author `human` or `agent:<name>`, timestamps) + `srpc` CRUD and SSE stream.
-- [ ] Tag all agent-originated HTTP traffic with `ProxyName = "agent:<name>"` for full provenance in History.
+- [x] Add `annotations` table (`RoundTripID`, tags, freeform note, highlight color, author) + `srpc` endpoints and live SSE updates.
+- [x] Add `findings` table (id, title, severity, status `open|confirmed|false_positive`, summary, evidence `RoundTripID`s, reproduction request, author `human` or `agent:<name>`, timestamps) + `srpc` CRUD and SSE stream.
+- [x] Tag all agent-originated HTTP traffic with `ProxyName = "agent:<name>"` for full provenance in History.
 
 ### MCP Server (`mcp/`)
-- [ ] Expose a built-in MCP server (both `wapty mcp` stdio bridge talking to the running instance over `srpc`, and Streamable HTTP at `/mcp` on the UI server).
-- [ ] **Context-efficient read tools** (designed to avoid blowing up agent context windows):
-  - [ ] `get_sitemap` — compact summary of observed hosts, paths, methods, status codes, and parameter names.
-  - [ ] `search_history` — filter by scope, host, method, status, tag, regex, or time window; return concise metadata + bounded snippets.
-  - [ ] `get_entry` — fetch a `RoundTripID` with granularity options (`headers_only`, `max_body_bytes`, `original` vs `edited`, base64/skip binary bodies).
-  - [ ] `list_scope` / `list_findings`.
-- [ ] **Active & collaborative tools**:
-  - [ ] `replay_request` — replay a `RoundTripID` with targeted modifications (headers, query params, body, or raw HTTP) and return the new `RoundTripID` + response summary.
-  - [ ] `send_to_repeater` — create a pre-populated Repeater tab in the UI for the human to inspect or send manually.
-  - [ ] `annotate_entry` — tag, highlight, or attach analysis notes to a `RoundTripID`.
-  - [ ] `report_finding` — log a suspected vulnerability linked to concrete evidence `RoundTripID`s.
-- [ ] **Agent Guardrails**:
-  - [ ] Enforce Target Scope by default on `replay_request` (reject out-of-scope targets unless explicitly allowed).
-  - [ ] Configurable rate limit (requests/sec) and optional "Hold agent active requests in Intercept queue for human approval" mode (especially for non-GET methods).
+- [x] Expose a built-in MCP server (both `wapty mcp` stdio bridge talking to the running instance over `srpc`, and Streamable HTTP at `/mcp` on the UI server).
+- [x] **Context-efficient read tools** (designed to avoid blowing up agent context windows):
+  - [x] `get_sitemap` — compact summary of observed hosts, paths, methods, status codes, and parameter names.
+  - [x] `search_history` — filter by scope, host, method, status, tag, regex, or time window; return concise metadata + bounded snippets.
+  - [x] `get_entry` — fetch a `RoundTripID` with granularity options (`headers_only`, `max_body_bytes`, `original` vs `edited`, base64/skip binary bodies).
+  - [x] `list_scope` / `list_findings`.
+- [x] **Active & collaborative tools**:
+  - [x] `replay_request` — replay a `RoundTripID` with targeted modifications (headers, query params, body, or raw HTTP) and return the new `RoundTripID` + response summary.
+  - [x] `send_to_repeater` — create a pre-populated Repeater tab in the UI for the human to inspect or send manually.
+  - [x] `annotate_entry` — tag, highlight, or attach analysis notes to a `RoundTripID`.
+  - [x] `report_finding` — log a suspected vulnerability linked to concrete evidence `RoundTripID`s.
+- [x] **Agent Guardrails**:
+  - [x] Enforce Target Scope by default on `replay_request` (reject out-of-scope targets unless explicitly allowed).
+  - [x] Configurable rate limit (requests/sec) and optional "Hold agent active requests in Intercept queue for human approval" mode (especially for non-GET methods).
 
 ### Scriptable CLI (`cmd/wapty`)
-- [ ] Add `srpc`-backed CLI subcommands (`wapty history search`, `wapty history get <id>`, `wapty replay`, `wapty findings list`, `wapty scope`) with `--json` output for shell-based agents and scripts.
+- [x] Add `srpc`-backed CLI subcommands (`wapty history search`, `wapty history get <id>`, `wapty replay`, `wapty findings list`, `wapty scope`) with `--json` output for shell-based agents and scripts.
 
 ### Frontend (`ui/web-client/`)
-- [ ] Display tags, notes, highlight colors, and `agent:*` provenance badges in HTTP History, live-updating via SSE.
-- [ ] Add **Findings** tab listing human and AI-reported issues with severity filtering, status toggles, and one-click jump to evidence `RoundTripID` or Repeater.
-- [ ] Add **AI / Guardrails** status panel (MCP endpoint URL/config snippet, scope-lock toggle, rate limit, require-approval toggle).
+- [x] Display tags, notes, highlight colors, and `agent:*` provenance badges in HTTP History, live-updating via SSE.
+- [x] Add **Findings** tab listing human and AI-reported issues with severity filtering, status toggles, and one-click jump to evidence `RoundTripID` or Repeater.
+- [x] Add **AI / Guardrails** status panel (MCP endpoint URL/config snippet, scope-lock toggle, rate limit, require-approval toggle).
 
 ---
 

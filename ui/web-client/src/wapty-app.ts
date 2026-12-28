@@ -5,8 +5,11 @@ import './wtk-tabs.js';
 import './wapty-history-view.js';
 import './wapty-intercept-view.js';
 import './wapty-repeater-view.js';
+import './wapty-findings-view.js';
 import './wapty-scope-view.js';
+import './wapty-ai-view.js';
 import type { TabData, WTKTabs } from './wtk-tabs.js';
+import type { WaptyHistoryView } from './wapty-history-view.js';
 import type { InterceptBadgeDetail } from './wapty-intercept-view.js';
 import type { WaptyRepeaterView } from './wapty-repeater-view.js';
 import type { ScopeChangeDetail } from './wapty-scope-view.js';
@@ -21,6 +24,7 @@ interface SendToRepeaterDetail {
   name?: string;
 }
 
+const HISTORY_TAB_INDEX = 0;
 const REPEATER_TAB_INDEX = 2;
 
 @customElement('wapty-app')
@@ -30,6 +34,8 @@ export class WaptyApp extends LitElement {
   @state() private activeTabIndex = 0;
 
   @state() private pendingInterceptCount = 0;
+
+  @state() private openFindingsCount = 0;
 
   @state() private interceptEnabled = false;
 
@@ -101,14 +107,27 @@ export class WaptyApp extends LitElement {
     this.interceptEnabled = e.detail.enabled;
   };
 
+  private _onFindingsCountChange = (e: CustomEvent<{ openCount: number }>) => {
+    this.openFindingsCount = e.detail.openCount;
+  };
+
   private _onScopeChange = (e: CustomEvent<ScopeChangeDetail>) => {
     this.scopeRules = e.detail.rules;
   };
 
   private _onTabChange = (e: CustomEvent<{ index: number }>) => {
-    // Only respond to events originating from the top-level wtk-tabs.
-    if (e.target === this.shadowRoot?.querySelector('wtk-tabs')) {
-      this.activeTabIndex = e.detail.index;
+    if (e.target !== this.shadowRoot?.querySelector('wtk-tabs')) {
+      return;
+    }
+    this.activeTabIndex = e.detail.index;
+    if (this.activeTabIndex === REPEATER_TAB_INDEX && this.autoConnect) {
+      const tabsEl = this.shadowRoot?.querySelector(
+        'wtk-tabs',
+      ) as WTKTabs | null;
+      const repView = tabsEl?.shadowRoot?.querySelector(
+        'wapty-repeater-view',
+      ) as WaptyRepeaterView | null;
+      void repView?.loadTabs();
     }
   };
 
@@ -128,6 +147,20 @@ export class WaptyApp extends LitElement {
         RawRequest: d.rawRequest,
         Name: d.name,
       });
+    }
+  };
+
+  private _onJumpToHistory = async (
+    e: CustomEvent<{ roundTripID: number }>,
+  ) => {
+    this.activeTabIndex = HISTORY_TAB_INDEX;
+    await this.updateComplete;
+    const tabsEl = this.shadowRoot?.querySelector('wtk-tabs') as WTKTabs | null;
+    const histView = tabsEl?.shadowRoot?.querySelector(
+      'wapty-history-view',
+    ) as WaptyHistoryView | null;
+    if (histView) {
+      await histView.selectEntryById(e.detail.roundTripID);
     }
   };
 
@@ -157,11 +190,24 @@ export class WaptyApp extends LitElement {
           ></wapty-repeater-view>`,
       },
       {
+        label: 'Findings',
+        badge: this.openFindingsCount || undefined,
+        content: () =>
+          html`<wapty-findings-view
+            .autoConnect=${this.autoConnect}
+          ></wapty-findings-view>`,
+      },
+      {
         label: 'Target Scope',
         content: () =>
           html`<wapty-scope-view
             .autoLoad=${this.autoConnect}
           ></wapty-scope-view>`,
+      },
+      {
+        label: 'AI / MCP',
+        content: () =>
+          html`<wapty-ai-view .autoLoad=${this.autoConnect}></wapty-ai-view>`,
       },
     ];
 
@@ -186,8 +232,10 @@ export class WaptyApp extends LitElement {
           .keepAlive=${true}
           @tab-change=${this._onTabChange}
           @pending-count-change=${this._onPendingCountChange}
+          @findings-count-change=${this._onFindingsCountChange}
           @scope-change=${this._onScopeChange}
           @send-to-repeater=${this._onSendToRepeater}
+          @jump-to-history=${this._onJumpToHistory}
         ></wtk-tabs>
       </main>
     `;

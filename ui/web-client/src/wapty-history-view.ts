@@ -17,17 +17,25 @@ import {
   searchHistory,
 } from './model/history-api.js';
 import { ScopeRule, isInScope } from './model/scope-api.js';
+import {
+  ANNOTATIONS_EVENTS_PATH,
+  Annotation,
+  AnnotationsSnapshot,
+  deleteAnnotation,
+  upsertAnnotation,
+} from './model/collab-api.js';
 
 const TABLE_HEADERS: Header[] = [
   { Key: 'ID', Label: '#', Width: 64 },
   { Key: 'Method', Label: 'Method', Width: 80 },
-  { Key: 'Host', Label: 'Host', Width: 220 },
-  { Key: 'PathAndQuery', Label: 'Path', Width: 300 },
+  { Key: 'Host', Label: 'Host', Width: 210 },
+  { Key: 'PathAndQuery', Label: 'Path', Width: 270 },
   { Key: 'StatusCode', Label: 'Status', Width: 76 },
-  { Key: 'ContentType', Label: 'Content-Type', Width: 180 },
-  { Key: 'Time', Label: 'Time', Width: 100 },
+  { Key: 'ContentType', Label: 'Content-Type', Width: 160 },
+  { Key: 'Time', Label: 'Time', Width: 96 },
   { Key: 'ProxyName', Label: 'Proxy', Width: 130 },
-  { Key: 'Edited', Label: 'Edited', Width: 84 },
+  { Key: 'Edited', Label: 'Edited', Width: 80 },
+  { Key: 'Tags', Label: 'Tags / Note', Width: 180 },
 ];
 
 const METHODS = ['', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
@@ -46,10 +54,18 @@ function formatTime(iso: string): string {
   return d.toLocaleTimeString();
 }
 
-function toTableRow(m: HistoryMetadataResponse): RowData {
+function toTableRow(m: HistoryMetadataResponse, ann?: Annotation): RowData {
   const editedFlags: string[] = [];
   if (m.RequestEdited) editedFlags.push('Req');
   if (m.ResponseEdited) editedFlags.push('Resp');
+  const tagParts: string[] = [];
+  if (ann?.Tags && ann.Tags.length > 0) {
+    tagParts.push(ann.Tags.map(t => `[${t}]`).join(' '));
+  }
+  if (ann?.Note) {
+    tagParts.push(ann.Note);
+  }
+  const color = ann?.Color ? `highlight-${ann.Color.toLowerCase()}` : '';
   return {
     ID: m.ID,
     Method: m.Method,
@@ -60,6 +76,8 @@ function toTableRow(m: HistoryMetadataResponse): RowData {
     Time: formatTime(m.StartedAt),
     ProxyName: m.ProxyName,
     Edited: editedFlags.join('/'),
+    Tags: tagParts.join(' — '),
+    _rowClass: color,
     _meta: m,
   };
 }
@@ -98,9 +116,21 @@ export class WaptyHistoryView extends LitElement {
 
   @state() private entryError = '';
 
+  @state() private annotationsVersion = 0;
+
+  @state() private annotations = new Map<number, Annotation>();
+
+  @state() private noteTagsInput = '';
+
+  @state() private noteTextInput = '';
+
+  @state() private noteColorInput = '';
+
   private readonly entryCache = new Map<number, HistoryEntryResponse>();
 
   private sse?: SSEController<HistoryMetadataResponse, HistoryMetadataRequest>;
+
+  private annSSE?: SSEController<AnnotationsSnapshot, Record<string, never>>;
 
   static styles = css`
     :host {
@@ -185,6 +215,37 @@ export class WaptyHistoryView extends LitElement {
       font-size: 12px;
       border-bottom: 1px solid #ffcdd2;
     }
+    .annotate-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      background: #f8fafc;
+      border-bottom: 1px solid #d9e2ec;
+      font-size: 12px;
+      flex-wrap: wrap;
+    }
+    .annotate-bar input,
+    .annotate-bar select {
+      font-size: 12px;
+      padding: 4px 6px;
+      border: 1px solid #bcccdc;
+      border-radius: 4px;
+      background: #ffffff;
+      color: #102a43;
+    }
+    .annotate-bar input.note {
+      flex: 1 1 200px;
+    }
+    .annotate-bar button {
+      font-size: 12px;
+      padding: 4px 8px;
+      border: 1px solid #bcccdc;
+      border-radius: 4px;
+      background: #ffffff;
+      color: #102a43;
+      cursor: pointer;
+    }
     .workspace {
       flex: 1;
       min-height: 0;
@@ -221,6 +282,35 @@ export class WaptyHistoryView extends LitElement {
         this.sse.connect();
       }
     }
+    if (!this.annSSE) {
+      this.annSSE = new SSEController<
+        AnnotationsSnapshot,
+        Record<string, never>
+      >(
+        this,
+        '',
+        ANNOTATIONS_EVENTS_PATH,
+        {},
+        {
+          autoConnect: this.autoConnect,
+          onValue: snap => {
+            if (snap.Version < this.annotationsVersion) return;
+            this.annotationsVersion = snap.Version;
+            const next = new Map<number, Annotation>();
+            for (const ann of snap.Annotations || []) {
+              next.set(ann.RoundTripID, ann);
+            }
+            this.annotations = next;
+            if (this.selectedId !== null) {
+              this._syncAnnotationInputs(this.selectedId);
+            }
+          },
+        },
+      );
+      if (this.autoConnect) {
+        this.annSSE.connect();
+      }
+    }
   }
 
   private get _statusBounds(): { min: number; max: number } {
@@ -230,7 +320,9 @@ export class WaptyHistoryView extends LitElement {
 
   private get _displayedRows(): RowData[] {
     if (this.searchResults !== null) {
-      return this.searchResults.map(toTableRow);
+      return this.searchResults.map(m =>
+        toTableRow(m, this.annotations.get(m.ID)),
+      );
     }
     const host = this.hostFilter.trim().toLowerCase();
     const method = this.methodFilter.trim().toUpperCase();
@@ -250,7 +342,7 @@ export class WaptyHistoryView extends LitElement {
         if (max > 0 && m.StatusCode > max) return false;
         return true;
       })
-      .map(toTableRow);
+      .map(m => toTableRow(m, this.annotations.get(m.ID)));
   }
 
   private async _runSearch(e?: Event) {
@@ -306,10 +398,17 @@ export class WaptyHistoryView extends LitElement {
     this.searchError = '';
   }
 
-  private async _onRowSelect(e: CustomEvent<RowSelectDetail>) {
-    const { id } = e.detail;
+  private _syncAnnotationInputs(id: number) {
+    const ann = this.annotations.get(id);
+    this.noteTagsInput = ann?.Tags ? ann.Tags.join(', ') : '';
+    this.noteTextInput = ann?.Note ?? '';
+    this.noteColorInput = ann?.Color ?? '';
+  }
+
+  async selectEntryById(id: number) {
     this.selectedId = id;
     this.entryError = '';
+    this._syncAnnotationInputs(id);
 
     const cached = this.entryCache.get(id);
     if (cached) {
@@ -335,6 +434,30 @@ export class WaptyHistoryView extends LitElement {
         this.entryLoading = false;
       }
     }
+  }
+
+  private async _onRowSelect(e: CustomEvent<RowSelectDetail>) {
+    await this.selectEntryById(e.detail.id);
+  }
+
+  private async _saveAnnotation(e: Event) {
+    e.preventDefault();
+    if (this.selectedId === null) return;
+    const tags = this.noteTagsInput
+      .split(',')
+      .map(t => t.trim())
+      .filter(Boolean);
+    if (tags.length === 0 && !this.noteTextInput.trim() && !this.noteColorInput) {
+      await deleteAnnotation({ RoundTripID: this.selectedId });
+      return;
+    }
+    await upsertAnnotation({
+      RoundTripID: this.selectedId,
+      Tags: tags,
+      Note: this.noteTextInput.trim(),
+      Color: this.noteColorInput,
+      Author: 'human',
+    });
   }
 
   private _sendToRepeater() {
@@ -438,6 +561,46 @@ export class WaptyHistoryView extends LitElement {
         : ''}
       ${this.entryError
         ? html`<div class="error-banner">${this.entryError}</div>`
+        : ''}
+      ${this.selectedId !== null
+        ? html`
+            <form class="annotate-bar" @submit=${this._saveAnnotation}>
+              <strong>#${this.selectedId}</strong>
+              <input
+                type="text"
+                aria-label="Entry tags"
+                placeholder="Tags (comma-separated)"
+                .value=${this.noteTagsInput}
+                @input=${(e: Event) => {
+                  this.noteTagsInput = (e.target as HTMLInputElement).value;
+                }}
+              />
+              <input
+                class="note"
+                type="text"
+                aria-label="Entry note"
+                placeholder="Note..."
+                .value=${this.noteTextInput}
+                @input=${(e: Event) => {
+                  this.noteTextInput = (e.target as HTMLInputElement).value;
+                }}
+              />
+              <select
+                aria-label="Entry highlight color"
+                .value=${this.noteColorInput}
+                @change=${(e: Event) => {
+                  this.noteColorInput = (e.target as HTMLSelectElement).value;
+                }}
+              >
+                <option value="">No highlight</option>
+                <option value="yellow">Yellow</option>
+                <option value="red">Red</option>
+                <option value="green">Green</option>
+                <option value="blue">Blue</option>
+              </select>
+              <button type="submit">Save Note</button>
+            </form>
+          `
         : ''}
 
       <div class="workspace">

@@ -24,3 +24,11 @@ sql:
         package: "repeaterdb"
         out: "repeater/internal/repeaterdb"
         emit_empty_slices: true
+  - engine: "sqlite"
+    queries: "collab/internal/collabdb/queries.sql"
+    schema: "collab/internal/collabdb/schema.sql"
+    gen:
+      go:
+        package: "collabdb"
+        out: "collab/internal/collabdb"
+        emit_empty_slices: true

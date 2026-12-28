@@ -149,6 +149,52 @@ func (e *Engine) SetConfig(req ui.InterceptConfigRequest) ui.InterceptState {
 	return snap
 }
 
+// WaitForApproval enqueues an external (e.g. AI agent) request in the pending
+// Intercept queue and blocks until a human operator forwards or drops it, or
+// ctx is canceled. If the human edits the request before forwarding, req is
+// mutated in place. Returns (true, nil) when approved and (false, nil) when dropped.
+func (e *Engine) WaitForApproval(ctx context.Context, rtID ui.RoundTripID, req *http.Request) (bool, error) {
+	raw, err := DumpRequestForEdit(req)
+	if err != nil {
+		return false, fmt.Errorf("dump request for approval: %w", err)
+	}
+	host := req.Host
+	if host == "" {
+		host = req.URL.Host
+	}
+	entry := e.enqueue(ui.InterceptPendingItem{
+		RoundTripID:  rtID,
+		Phase:        ui.InterceptPhaseRequest,
+		Scheme:       req.URL.Scheme,
+		Host:         host,
+		Method:       req.Method,
+		PathAndQuery: pathAndQuery(req),
+		Raw:          raw,
+		StartedAt:    time.Now(),
+	}, req)
+
+	var dec decision
+	select {
+	case dec = <-entry.decisionCh:
+	case <-ctx.Done():
+		e.removePending(entry.item.ID)
+		return false, ctx.Err()
+	case <-e.closed:
+		e.removePending(entry.item.ID)
+		return false, context.Canceled
+	}
+
+	if dec.action == ui.InterceptActionDrop {
+		return false, nil
+	}
+	if dec.editedRaw != "" && dec.editedRaw != raw {
+		if err := ApplyEditedRequest(req, dec.editedRaw, dec.keepContentLength); err != nil {
+			return false, fmt.Errorf("apply approved edits: %w", err)
+		}
+	}
+	return true, nil
+}
+
 // ForwardAll forwards every currently queued item unmodified.
 func (e *Engine) ForwardAll() int {
 	e.mu.Lock()

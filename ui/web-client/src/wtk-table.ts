@@ -109,6 +109,18 @@ export class WTKTable extends LitElement {
     tbody tr:hover {
       background-color: #e3f2fd;
     }
+    tbody tr.highlight-yellow {
+      background-color: #fff8e1;
+    }
+    tbody tr.highlight-red {
+      background-color: #ffebee;
+    }
+    tbody tr.highlight-green {
+      background-color: #e8f5e9;
+    }
+    tbody tr.highlight-blue {
+      background-color: #e3f2fd;
+    }
     tbody tr.selected {
       background-color: #bbdefb;
       color: #0d47a1;
@@ -336,7 +348,12 @@ export class WTKTable extends LitElement {
             row => row.ID,
             row => html`
               <tr
-                class="${row.ID === this.selectedId ? 'selected' : ''}"
+                class="${[
+                  row._rowClass ? String(row._rowClass) : '',
+                  row.ID === this.selectedId ? 'selected' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}"
                 aria-selected="${row.ID === this.selectedId ? 'true' : 'false'}"
                 @click=${() => this._selectRow(row)}
               >
