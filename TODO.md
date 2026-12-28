@@ -131,3 +131,27 @@ Incremental, workable MVPs to evolve **Wapty** into a minimal Burp Suite replace
 ### Session & Export
 - [x] Project switching / new session DB (`*.wapty.db`) management.
 - [x] Export history to HAR and export Findings to a Markdown report (including raw HTTP request/response excerpts).
+
+---
+
+## MVP 6 — Daily-Driver Polish, Diffing, WebSockets & Packaging
+
+**Outcome**: Close the remaining real-world ergonomics, protocol, and packaging gaps so Wapty feels effortless on live web engagements.
+
+### Proxy & Inspection Ergonomics
+- [ ] **Auto-decompression & binary previews** (`wtk-http-viewer` / `history/`): transparently decompress `Content-Encoding` (`gzip`, `br`, `deflate`) in Pretty mode (while preserving wire-exact Raw view) and show clean hex dump / image previews for binary payloads.
+- [ ] **`wapty browser` launcher**: launch an isolated Chrome/Chromium profile pre-configured with `--proxy-server` and `--ignore-certificate-errors-spki-list=<CA SPKI hash>` (Burp's "Open Browser" equivalent), plus a copyable launch command in the Web UI.
+- [ ] **HTTP History context menu & noise filters**: right-click row menu (*Send to Repeater*, *Send to Fuzzer*, *Add Host to Scope*, *Exclude Host*, *Copy URL*, *Copy as `curl`*, *Highlight*) and one-click **Hide static assets** (`.js`, `.css`, images, fonts) + `agent:*` / `Has note` filter chips.
+
+### Diffing, Live Projects & Protocols
+- [ ] **Diff / Comparer view**: inline diff between Original vs. Edited payloads inside `wtk-http-viewer`, plus a lightweight Comparer to diff any two `RoundTripID`s or Repeater responses side by side.
+- [ ] **Live project switching in the Web UI**: turn the header `Project` pill into a dropdown listing discovered `*.wapty.db` sessions with **+ New Project** to swap active SQLite databases without restarting `wapty`.
+- [ ] **WebSocket frame capture**: intercept and record WebSocket handshake + frames (`client → server` / `server → client`) in SQLite and display live streams in the Web UI.
+
+### AI / MCP Hardening & Tools
+- [ ] **`diff_entries` MCP tool**: compare two `RoundTripID`s server-side and return a compact status/header/body diff without dumping full bodies into the agent's context window.
+- [ ] **`list_rewrite_rules` / `add_rewrite_rule` MCP tools**: allow guarded agent management of Match & Replace rules (e.g., swapping auth tokens across requests).
+- [ ] **Optional bearer-token auth for `/mcp` & UI**: protect the UI/API/MCP server when `-ui-addr` is bound beyond `127.0.0.1`, plus a header read-only kill switch for agent active requests.
+
+### CI & Engineering Hygiene
+- [ ] **GitHub Actions CI (`.github/workflows/ci.yml`)**: run `make test-go`, `make lint`, `make test-ui`, and `make test-e2e` automatically on every push and pull request.
