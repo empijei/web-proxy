@@ -133,7 +133,7 @@
                     <td>/v1/orders/1042</td>
                     <td class="m-200">200</td>
                     <td>1,428 B</td>
-                    <td><span class="m-tag m-tag-agent">agent:claude</span> <span class="m-tag m-tag-idor">idor-confirmed</span></td>
+                    <td><span class="m-tag m-tag-agent">agent:agy</span> <span class="m-tag m-tag-idor">idor-confirmed</span></td>
                   </tr>
                   <tr class="hl-yellow">
                     <td>24</td>
@@ -156,7 +156,7 @@
 <span class="t-cmd">GET</span> /v1/orders/1042 HTTP/1.1
 <span class="t-flag">Host:</span> api.acme.example
 <span class="t-flag">Authorization:</span> Bearer eyJhbGciOi...userB
-<span class="t-flag">X-Wapty-Source:</span> agent:claude
+<span class="t-flag">X-Wapty-Source:</span> agent:agy
               </div>
               <div class="mock-code-pane">
                 <div class="mock-pane-label">
@@ -532,6 +532,8 @@ curl -x http://127.0.0.1:8989 --cacert /tmp/wapty-ca.crt https://example.com</co
           <div data-tab-group="mcp-connect">
             <div class="tabs-bar" role="tablist" aria-label="MCP connection options">
               <button class="tab-btn active" role="tab" aria-selected="true" data-tab-target="http">Streamable HTTP</button>
+              <button class="tab-btn" role="tab" aria-selected="false" data-tab-target="agy">Antigravity</button>
+              <button class="tab-btn" role="tab" aria-selected="false" data-tab-target="gemini">Gemini CLI</button>
               <button class="tab-btn" role="tab" aria-selected="false" data-tab-target="claude">Claude Code</button>
               <button class="tab-btn" role="tab" aria-selected="false" data-tab-target="stdio">Stdio Bridge (mcpServers)</button>
             </div>
@@ -549,6 +551,38 @@ curl -x http://127.0.0.1:8989 --cacert /tmp/wapty-ca.crt https://example.com</co
               </p>
             </div>
 
+            <div class="tab-pane" data-tab-pane="agy" role="tabpanel">
+              <div class="code-block">
+                <div class="code-block-header">
+                  <span>Antigravity (~/.gemini/config/mcp_config.json)</span>
+                  <button class="copy-btn" type="button">Copy</button>
+                </div>
+                <pre><code>{
+  "mcpServers": {
+    "wapty": {
+      "url": "http://127.0.0.1:8080/mcp"
+    }
+  }
+}</code></pre>
+              </div>
+              <p style="font-size:0.86rem;color:var(--text-muted);margin-top:10px;">
+                Add to <code>~/.gemini/config/mcp_config.json</code> (or inspect active servers via <strong>Additional Options (…) → MCP Servers</strong>).
+              </p>
+            </div>
+
+            <div class="tab-pane" data-tab-pane="gemini" role="tabpanel">
+              <div class="code-block">
+                <div class="code-block-header">
+                  <span>Gemini CLI</span>
+                  <button class="copy-btn" type="button">Copy</button>
+                </div>
+                <pre><code>gemini mcp add --transport http wapty http://127.0.0.1:8080/mcp</code></pre>
+              </div>
+              <p style="font-size:0.86rem;color:var(--text-muted);margin-top:10px;">
+                Pass <code>--scope user</code> to register globally, or <code>--header "Authorization: Bearer &lt;secret&gt;"</code> when using <code>-auth-token</code>.
+              </p>
+            </div>
+
             <div class="tab-pane" data-tab-pane="claude" role="tabpanel">
               <div class="code-block">
                 <div class="code-block-header">
@@ -562,13 +596,13 @@ curl -x http://127.0.0.1:8989 --cacert /tmp/wapty-ca.crt https://example.com</co
             <div class="tab-pane" data-tab-pane="stdio" role="tabpanel">
               <div class="code-block">
                 <div class="code-block-header">
-                  <span>Antigravity / Claude Desktop / Cursor / Codex / Gemini CLI</span>
+                  <span>Stdio Bridge (Claude Desktop / Cursor / Codex / Generic MCP)</span>
                   <button class="copy-btn" type="button">Copy</button>
                 </div>
                 <pre><code>{
   "mcpServers": {
     "wapty": {
-      "command": "/absolute/path/to/wapty",
+      "command": "/absolute/path/to/bin/wapty",
       "args": ["mcp", "-ui", "http://127.0.0.1:8080"]
     }
   }
