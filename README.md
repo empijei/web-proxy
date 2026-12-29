@@ -15,8 +15,7 @@
 Requires **Go 1.27+** and **Node.js 20+**:
 
 ```bash
-npm --prefix ui/web-client ci --legacy-peer-deps
-make ui
+go tool mage ui
 go build -o wapty ./cmd/wapty
 ```
 
@@ -244,30 +243,32 @@ wapty mcp -ui http://127.0.0.1:8080
 
 ## Development & Testing
 
-Common workflows are defined in the root [`Makefile`](Makefile) and verified automatically in [GitHub Actions](.github/workflows/ci.yml):
+Common workflows are defined in the root [`magefile.go`](magefile.go) (invoked via `go tool mage`, pinned in `go.mod`) and verified automatically in [GitHub Actions](.github/workflows/ci.yml):
 
 ```bash
+# List all available targets
+go tool mage -l
+
 # Build embedded Web UI + Go packages
-make build
+go tool mage build
 
 # Run Go unit & integration tests (with -race) + go vet
-make test-go
+go tool mage test:go
 
 # Run golangci-lint
-make lint
+go tool mage lint
 
 # Run Lit web component & axe-core accessibility tests in Chrome
-make test-ui
+go tool mage test:ui
 
 # Run Playwright full-stack browser E2E suite against the compiled wapty binary
-npm --prefix e2e ci        # first time only
-make test-e2e
+go tool mage test:e2e
 
 # Run everything (Go + Lit + Playwright E2E)
-make test
+go tool mage test
 
 # Regenerate sqlc Go code after editing SQL schemas/queries
-make generate
+go tool mage generate
 ```
 
-For rapid frontend iteration, run `make ui` (or watch in `ui/web-client/`) and launch Wapty with `-dev-ui-dir ui/web-client/dist` so UI changes reload without rebuilding the Go binary.
+For rapid frontend iteration, run `go tool mage ui` (or watch in `ui/web-client/`) and launch Wapty with `-dev-ui-dir ui/web-client/dist` so UI changes reload without rebuilding the Go binary.

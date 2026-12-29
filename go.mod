@@ -13,6 +13,7 @@ require (
 	github.com/empijei/srpc v0.1.0
 	github.com/empijei/tst v0.1.1
 	github.com/google/go-cmp v0.7.0
+	github.com/magefile/mage v1.17.2
 	modernc.org/sqlite v1.64.0
 )
 
@@ -29,3 +30,5 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
 )
+
+tool github.com/magefile/mage

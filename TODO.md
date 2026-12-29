@@ -38,7 +38,7 @@ Incremental, workable MVPs to evolve **Wapty** into a minimal Burp Suite replace
 
 ### Verification & E2E Harness
 - [x] Full-stack Go integration test (`wapty/wapty_test.go`) exercising live MITM HTTPS proxying, `/ca.crt`, SSE traffic streaming, entry lookup, SQLite search, and persistence across `wapty.Run` restarts.
-- [x] Playwright browser E2E suite (`e2e/`) driving the compiled `wapty` binary in system Chrome across Lit Shadow DOM, plus root `Makefile` (`make test`, `make test-go`, `make test-ui`, `make test-e2e`, `make lint`).
+- [x] Playwright browser E2E suite (`e2e/`) driving the compiled `wapty` binary in system Chrome across Lit Shadow DOM, plus root `magefile.go` (`go tool mage test`, `test:go`, `test:ui`, `test:e2e`, `lint`).
 
 ---
 
@@ -154,4 +154,4 @@ Incremental, workable MVPs to evolve **Wapty** into a minimal Burp Suite replace
 - [x] **Optional bearer-token auth for `/mcp` & UI**: protect the UI/API/MCP server when `-ui-addr` is bound beyond `127.0.0.1`, plus a header read-only kill switch for agent active requests.
 
 ### CI & Engineering Hygiene
-- [x] **GitHub Actions CI (`.github/workflows/ci.yml`)**: run `make test-go`, `make lint`, `make test-ui`, and `make test-e2e` automatically on every push and pull request.
+- [x] **GitHub Actions CI (`.github/workflows/ci.yml`)**: run `go tool mage test:go`, `golangci-lint`, `go tool mage test:ui`, and `go tool mage test:e2e` automatically on every push and pull request.
