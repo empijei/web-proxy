@@ -283,14 +283,6 @@ export class WaptyFindingsView extends LitElement {
     if (snap.Version < this.version) return;
     this.version = snap.Version;
     this.findings = snap.Findings || [];
-    const openCount = this.findings.filter(f => f.Status === 'open').length;
-    this.dispatchEvent(
-      new CustomEvent<{ openCount: number }>('findings-count-change', {
-        detail: { openCount },
-        bubbles: true,
-        composed: true,
-      }),
-    );
   }
 
   private get _filtered(): Finding[] {

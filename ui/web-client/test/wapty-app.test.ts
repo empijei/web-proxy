@@ -35,6 +35,16 @@ describe('WaptyApp', () => {
     );
   });
 
+  it('renders the Findings tab without a badge', async () => {
+    const tabs = element.shadowRoot!.querySelector('wtk-tabs');
+    expect(tabs).to.exist;
+    const findingsTab = Array.from(
+      tabs!.shadowRoot!.querySelectorAll<HTMLButtonElement>('button[role="tab"]'),
+    ).find(btn => btn.textContent?.trim() === 'Findings');
+    expect(findingsTab).to.exist;
+    expect(findingsTab!.querySelector('.tab-badge')).to.not.exist;
+  });
+
   it('passes the a11y audit', async () => {
     await expect(element).shadowDom.to.be.accessible();
   });

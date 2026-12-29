@@ -68,8 +68,6 @@ export class WaptyApp extends LitElement {
 
   @state() private pendingInterceptCount = 0;
 
-  @state() private openFindingsCount = 0;
-
   @state() private interceptEnabled = false;
 
   @state() private projectName = 'default';
@@ -504,10 +502,6 @@ export class WaptyApp extends LitElement {
     this.interceptEnabled = e.detail.enabled;
   };
 
-  private _onFindingsCountChange = (e: CustomEvent<{ openCount: number }>) => {
-    this.openFindingsCount = e.detail.openCount;
-  };
-
   private _onScopeChange = (e: CustomEvent<ScopeChangeDetail>) => {
     this.scopeRules = e.detail.rules;
   };
@@ -626,7 +620,6 @@ export class WaptyApp extends LitElement {
       },
       {
         label: 'Findings',
-        badge: this.openFindingsCount || undefined,
         content: () =>
           html`<wapty-findings-view
             .autoConnect=${this.autoConnect}
@@ -875,7 +868,6 @@ export class WaptyApp extends LitElement {
           .keepAlive=${true}
           @tab-change=${this._onTabChange}
           @pending-count-change=${this._onPendingCountChange}
-          @findings-count-change=${this._onFindingsCountChange}
           @scope-change=${this._onScopeChange}
           @scope-refresh=${this._onScopeRefresh}
           @guardrails-change=${this._onGuardrailsChange}

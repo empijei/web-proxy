@@ -99,7 +99,7 @@ test.describe('Wapty MVP 4 — AI Agent Integration (MCP, CLI & Findings)', () =
     await expect(historyRows).toHaveCount(2);
     await expect(historyRows.nth(1)).toContainText('agent:claude');
 
-    // 5. MCP report_finding updates Findings badge + tab live, and Inspect #1 jumps to History.
+    // 5. MCP report_finding updates Findings tab live, and Inspect #1 jumps to History.
     const finding = await callMCP(session.uiURL, 'report_finding', {
       title: 'Missing Auth on Widgets',
       severity: 'high',
@@ -109,8 +109,9 @@ test.describe('Wapty MVP 4 — AI Agent Integration (MCP, CLI & Findings)', () =
     });
     expect(finding.isError).toBeFalsy();
 
-    await expect(page.getByRole('tab', { name: /Findings/ })).toContainText('1');
-    await page.getByRole('tab', { name: /Findings/ }).click();
+    const findingsTab = page.getByRole('tab', { name: 'Findings', exact: true });
+    await expect(findingsTab).toHaveText('Findings');
+    await findingsTab.click();
 
     const findingsView = page.locator('wapty-findings-view');
     await expect(findingsView).toContainText('Missing Auth on Widgets');

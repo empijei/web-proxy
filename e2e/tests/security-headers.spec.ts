@@ -125,7 +125,7 @@ test.describe('Wapty Security Headers — Strict Nonce CSP, Trusted Types, COOP 
       /^Intercept/,
       'Repeater',
       'Fuzzer',
-      /^Findings/,
+      'Findings',
       'Site Map',
       'Target Scope',
       'Match & Replace',
