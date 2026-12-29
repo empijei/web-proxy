@@ -14,12 +14,16 @@ import (
 )
 
 const (
+	binDir = "bin"
 	uiDir  = "ui/web-client"
 	e2eDir = "e2e"
 
 	sqlcPkg         = "github.com/sqlc-dev/sqlc/cmd/sqlc@latest"
 	golangciLintPkg = "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest"
 )
+
+// Default is the target executed when `go tool mage` is run without arguments.
+var Default = Build
 
 // Aliases maps shorthand target names to their underlying Mage targets.
 var Aliases = map[string]any{
@@ -40,10 +44,19 @@ func UI() error {
 	return sh.RunV("npm", "--prefix", uiDir, "run", "build")
 }
 
-// Build builds the Web UI bundle if needed and compiles all Go packages.
+// Build builds the Web UI bundle if needed and compiles the wapty binary into ./bin/wapty.
 func Build() error {
 	mg.Deps(ensureUI)
-	return sh.RunV(mg.GoCmd(), "build", "./...")
+	if err := os.MkdirAll(binDir, 0o750); err != nil {
+		return err
+	}
+	return sh.RunV(mg.GoCmd(), "build", "-o", binDir+string(os.PathSeparator), "./cmd/wapty")
+}
+
+// Install builds the Web UI bundle if needed and installs wapty into GOBIN / GOPATH/bin.
+func Install() error {
+	mg.Deps(ensureUI)
+	return sh.RunV(mg.GoCmd(), "install", "./cmd/wapty")
 }
 
 // Lint runs golangci-lint across the repository.

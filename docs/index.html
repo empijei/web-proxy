@@ -1,0 +1,872 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Wapty — Web Security Proxy for Humans &amp; AI Agents</title>
+  <meta name="description" content="Lightweight, self-contained MITM HTTP/HTTPS &amp; WebSocket security proxy with an embedded Web UI, zero-friction Chrome launcher, SQLite history, and native MCP server.">
+  <meta property="og:title" content="Wapty — Web Security Proxy for Humans &amp; AI Agents">
+  <meta property="og:description" content="Single Go binary MITM HTTP/HTTPS &amp; WebSocket proxy sharing live traffic, Repeater, Fuzzer, and Findings between humans and AI agents over MCP.">
+  <meta property="og:type" content="website">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand" href="#top">
+        <svg class="brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+          <path d="M8 12l2.5 2.5L16 9" />
+        </svg>
+        <span>Wapty</span>
+      </a>
+
+      <nav id="primary-nav" class="nav-links" aria-label="Primary navigation">
+        <a href="#quickstart">Quick Start</a>
+        <a href="#workspace">Web UI</a>
+        <a href="#human-ai">Human + AI</a>
+        <a href="#mcp-tools">MCP Tools</a>
+        <a href="#cli-flags">CLI &amp; Flags</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle color theme" aria-pressed="false">
+          <span id="theme-label">Light</span>
+        </button>
+        <a class="icon-btn" href="https://github.com/empijei/web-proxy" target="_blank" rel="noopener noreferrer" aria-label="Wapty on GitHub">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.69-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.03 1.76 2.69 1.25 3.35.96.1-.74.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11.02 11.02 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.59.23 2.76.11 3.05.74.81 1.18 1.83 1.18 3.09 0 4.42-2.69 5.39-5.26 5.68.41.36.78 1.06.78 2.13 0 1.54-.01 2.78-.01 3.16 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
+        <button id="menu-toggle" class="icon-btn menu-toggle" type="button" aria-label="Toggle navigation menu" aria-expanded="false" aria-controls="primary-nav">
+          Menu
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="container">
+        <div class="hero-top">
+          <div class="hero-eyebrow">
+            <span class="pill pill-blue">Single Go Binary · MITM HTTP/HTTPS &amp; WebSockets · Native MCP</span>
+          </div>
+          <h1>
+            The web security proxy built for
+            <span class="hero-accent">humans and AI agents.</span>
+          </h1>
+          <p class="hero-sub">
+            Wapty is a lightweight, self-contained Burp-inspired MITM proxy where you and your AI assistant share the exact same live traffic, SQLite history, Repeater, Fuzzer, and Findings — with zero OS certificate-store edits and explicit safety guardrails.
+          </p>
+          <div class="hero-ctas">
+            <a class="btn btn-primary" href="#quickstart">60-Second Quick Start</a>
+            <a class="btn btn-secondary" href="#human-ai">Connect AI via MCP</a>
+            <a class="btn btn-secondary" href="https://github.com/empijei/web-proxy" target="_blank" rel="noopener noreferrer">Source on GitHub</a>
+          </div>
+        </div>
+
+        <!-- Interactive Wapty Workbench Preview -->
+        <div class="mockup-window" aria-label="Interactive Wapty Web UI preview">
+          <div class="mockup-chrome">
+            <div class="mockup-brand-group">
+              <span class="mockup-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+              <span class="mockup-title">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                  <path d="M8 12l2.5 2.5L16 9" />
+                </svg>
+                Wapty
+              </span>
+              <span class="mockup-select">Project: acme-audit</span>
+              <button id="mockup-ai-toggle" class="mockup-ai-toggle" type="button" aria-pressed="true" title="Click to preview the live AI Read-Only kill switch">
+                AI: Active
+              </button>
+            </div>
+            <div class="mockup-header-actions">
+              <span class="mockup-chip">Browser Cmd</span>
+              <span class="mockup-chip">Export HAR</span>
+              <span class="mockup-chip">Export Report (.md)</span>
+              <span class="mockup-chip">Download CA (.crt)</span>
+            </div>
+          </div>
+
+          <div class="mockup-tabs" role="tablist" aria-label="Preview Wapty tabs">
+            <button class="mockup-tab active" role="tab" aria-selected="true" data-mockup-tab="history">HTTP History</button>
+            <button class="mockup-tab" role="tab" aria-selected="false" data-mockup-tab="intercept">Intercept <span class="mockup-badge">1</span></button>
+            <button class="mockup-tab" role="tab" aria-selected="false" data-mockup-tab="fuzzer">Fuzzer</button>
+            <button class="mockup-tab" role="tab" aria-selected="false" data-mockup-tab="ai">AI / MCP</button>
+          </div>
+
+          <!-- Panel: HTTP History -->
+          <div class="mockup-panel active" data-mockup-panel="history" role="tabpanel">
+            <div style="overflow-x:auto;">
+              <table class="mock-table">
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Method</th>
+                    <th>Host</th>
+                    <th>Path</th>
+                    <th>Status</th>
+                    <th>Length</th>
+                    <th>Source / Tags</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>14</td>
+                    <td class="m-method">GET</td>
+                    <td>api.acme.example</td>
+                    <td>/v1/orders/1042</td>
+                    <td class="m-200">200</td>
+                    <td>1,428 B</td>
+                    <td>browser</td>
+                  </tr>
+                  <tr class="selected">
+                    <td>23</td>
+                    <td class="m-method">GET</td>
+                    <td>api.acme.example</td>
+                    <td>/v1/orders/1042</td>
+                    <td class="m-200">200</td>
+                    <td>1,428 B</td>
+                    <td><span class="m-tag m-tag-agent">agent:claude</span> <span class="m-tag m-tag-idor">idor-confirmed</span></td>
+                  </tr>
+                  <tr class="hl-yellow">
+                    <td>24</td>
+                    <td class="m-post">POST</td>
+                    <td>api.acme.example</td>
+                    <td>/v1/orders/1042/refund</td>
+                    <td class="m-403">403</td>
+                    <td>94 B</td>
+                    <td>wapty:repeater</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="mock-split">
+              <div class="mock-code-pane">
+                <div class="mock-pane-label">
+                  <span>Request #23 · Pretty</span>
+                  <span>Replayed from #14</span>
+                </div>
+<span class="t-cmd">GET</span> /v1/orders/1042 HTTP/1.1
+<span class="t-flag">Host:</span> api.acme.example
+<span class="t-flag">Authorization:</span> Bearer eyJhbGciOi...userB
+<span class="t-flag">X-Wapty-Source:</span> agent:claude
+              </div>
+              <div class="mock-code-pane">
+                <div class="mock-pane-label">
+                  <span>Response #23 · Diff vs #14</span>
+                  <span style="color:#fca5a5;">Finding logged · IDOR</span>
+                </div>
+HTTP/1.1 <span class="m-200">200 OK</span>
+<span class="t-flag">Content-Type:</span> application/json
+
+{ <span class="t-flag">"order_id"</span>: <span class="t-num">1042</span>, <span class="t-flag">"owner"</span>: <span class="t-str">"alice@acme.example"</span>,
+  <span class="t-flag">"total_cents"</span>: <span class="t-num">48900</span> }
+              </div>
+            </div>
+          </div>
+
+          <!-- Panel: Intercept -->
+          <div class="mockup-panel" data-mockup-panel="intercept" role="tabpanel">
+            <div class="mock-split" style="margin-top:0;">
+              <div class="mock-code-pane">
+                <div class="mock-pane-label">
+                  <span>Held Agent Mutating Request</span>
+                  <span style="color:#fbbf24;">Waiting for human review</span>
+                </div>
+<span class="t-cmd">PATCH</span> /v1/users/me/role HTTP/1.1
+<span class="t-flag">Host:</span> api.acme.example
+<span class="t-flag">Content-Type:</span> application/json
+<span class="t-flag">Content-Length:</span> 16 <span class="t-com"># auto-repaired on edit</span>
+
+{<span class="t-flag">"role"</span>:<span class="t-str">"admin"</span>}
+              </div>
+              <div class="mock-guard-card">
+                <h4>Human-in-the-Loop Breakpoints</h4>
+                <p style="margin-bottom:10px;">
+                  Hold browser traffic or agent mutating requests (<code>POST</code>, <code>PUT</code>, <code>PATCH</code>, <code>DELETE</code>) in the Intercept queue. Edit headers or body in place and press <kbd>Cmd/Ctrl</kbd>+<kbd>Enter</kbd> to Forward or <kbd>Ctrl+Shift+Backspace</kbd> to Drop.
+                </p>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <span class="pill pill-green">Forward</span>
+                  <span class="pill pill-red">Drop</span>
+                  <span class="pill pill-blue">Send to Repeater</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Panel: Fuzzer -->
+          <div class="mockup-panel" data-mockup-panel="fuzzer" role="tabpanel">
+            <div class="mock-code-pane" style="margin-bottom:10px;">
+              <div class="mock-pane-label">
+                <span>Template · Wordlist: common-paths · 10 RPS max</span>
+                <span>Scope-locked</span>
+              </div>
+<span class="t-cmd">GET</span> /api/v1/<span style="background:rgba(245,158,11,0.28);color:#fde68a;padding:0 4px;border-radius:3px;">§path§</span> HTTP/1.1 · <span class="t-flag">Host:</span> api.acme.example
+            </div>
+            <div style="overflow-x:auto;">
+              <table class="mock-table">
+                <thead>
+                  <tr>
+                    <th>Payload</th>
+                    <th>Status</th>
+                    <th>Length</th>
+                    <th>Delta</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>metrics</td>
+                    <td class="m-403">404</td>
+                    <td>62 B</td>
+                    <td>baseline</td>
+                  </tr>
+                  <tr class="hl-yellow">
+                    <td>debug/vars</td>
+                    <td class="m-200">200</td>
+                    <td>18,410 B</td>
+                    <td><span class="m-tag m-tag-interesting">Interesting</span></td>
+                  </tr>
+                  <tr class="hl-yellow">
+                    <td>admin/export</td>
+                    <td class="m-302">302</td>
+                    <td>214 B</td>
+                    <td><span class="m-tag m-tag-interesting">Interesting</span></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Panel: AI / MCP -->
+          <div class="mockup-panel" data-mockup-panel="ai" role="tabpanel">
+            <div class="mock-guardrail-grid">
+              <div class="mock-guard-card">
+                <h4>Streamable HTTP &amp; Stdio MCP</h4>
+                <p style="margin-bottom:8px;">Connect any MCP client to <code>http://127.0.0.1:8080/mcp</code> or bridge over stdio via <code>wapty mcp</code>.</p>
+                <span class="pill pill-blue">13 Context-Efficient Tools</span>
+              </div>
+              <div class="mock-guard-card">
+                <h4>Live Kill Switch Status</h4>
+                <p id="mockup-ai-status">Active requests allowed within Target Scope (60 req/min max); mutating requests held in Intercept.</p>
+              </div>
+              <div class="mock-guard-card">
+                <h4>Enforce Target Scope · ON</h4>
+                <p>Blocks agent <code>replay_request</code> and <code>fuzz_request</code> calls to any out-of-scope host.</p>
+              </div>
+              <div class="mock-guard-card">
+                <h4>Real-Time UI Sync</h4>
+                <p>Agent replays, annotations, Repeater tabs, and Findings stream straight into your open browser tab via SSE.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Core Pillars -->
+    <section class="section" aria-label="Core architecture highlights">
+      <div class="container">
+        <div class="pillars-grid">
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2"/>
+                <path d="M9 9h6v6H9z"/>
+              </svg>
+            </div>
+            <h3>Single Self-Contained Binary</h3>
+            <p>
+              Vanilla Go backend (<code>net/http</code>, pure-Go SQLite via <code>modernc.org/sqlite</code> + <code>sqlc</code>, typed JSON/SSE RPC via <a href="https://github.com/empijei/srpc" target="_blank" rel="noopener noreferrer"><code>srpc</code></a>) with an embedded Lit 3 + TypeScript Web UI.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10"/>
+                <path d="M2 12h20"/>
+                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+              </svg>
+            </div>
+            <h3>Zero-Friction Browser Setup</h3>
+            <p>
+              Built-in <code>wapty browser</code> launches an isolated Chrome profile pre-wired with Wapty's proxy and Root CA SPKI pin — no OS trust-store edits required.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                <path d="M9 12l2 2 4-4"/>
+              </svg>
+            </div>
+            <h3>First-Class AI Collaboration</h3>
+            <p>
+              Native Model Context Protocol (MCP) server with 13 context-efficient tools, JSON-capable CLI, live Web UI synchronization, scope locks, rate limits, and a one-click kill switch.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 60-Second Quick Start -->
+    <section id="quickstart" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker">Quick Start</span>
+          <h2>Up and intercepting in 60 seconds</h2>
+          <p>Requires <strong>Go 1.27+</strong> and <strong>Node.js 20+</strong> to compile the embedded Web UI and binary.</p>
+        </div>
+
+        <div class="steps-grid">
+          <div class="step-card">
+            <span class="step-num">1</span>
+            <h3>Build <code>wapty</code></h3>
+            <p>Clone the repository and build the embedded Lit Web UI and Go binary in a single command (outputs <code>./bin/wapty</code>).</p>
+            <div class="code-block">
+              <div class="code-block-header">
+                <span>bash</span>
+                <button class="copy-btn" type="button">Copy</button>
+              </div>
+              <pre><code>git clone https://github.com/empijei/web-proxy.git
+cd web-proxy
+go tool mage build</code></pre>
+            </div>
+            <div class="step-meta">
+              <span>Or run <code>go tool mage install</code> to put <code>wapty</code> on your <code>$PATH</code>.</span>
+            </div>
+          </div>
+
+          <div class="step-card">
+            <span class="step-num">2</span>
+            <h3>Start the proxy &amp; Web UI</h3>
+            <p>Launch Wapty to spin up the MITM proxy, Web UI, JSON/SSE API, and MCP endpoint.</p>
+            <div class="code-block">
+              <div class="code-block-header">
+                <span>bash</span>
+                <button class="copy-btn" type="button">Copy</button>
+              </div>
+              <pre><code>./bin/wapty</code></pre>
+            </div>
+            <div class="step-meta">
+              <span><strong>Proxy:</strong> <code>http://127.0.0.1:8989</code></span>
+              <span><strong>UI / API / MCP:</strong> <code>http://127.0.0.1:8080</code></span>
+              <span><strong>Data dir:</strong> <code>~/.wapty</code></span>
+            </div>
+          </div>
+
+          <div class="step-card">
+            <span class="step-num">3</span>
+            <h3>Open a pre-wired browser</h3>
+            <p>In a second terminal, open an isolated Chrome window configured with the proxy and CA SPKI pin.</p>
+            <div class="code-block">
+              <div class="code-block-header">
+                <span>bash</span>
+                <button class="copy-btn" type="button">Copy</button>
+              </div>
+              <pre><code>./bin/wapty browser https://your-target.example</code></pre>
+            </div>
+            <div class="step-meta">
+              <span>Preview the exact Chrome flags anytime with <code>./bin/wapty browser -dry-run</code> or click <strong>Browser Cmd</strong> in the UI header.</span>
+            </div>
+          </div>
+        </div>
+
+        <details class="manual-details">
+          <summary>Alternative: Manual browser or <code>curl</code> proxy &amp; CA setup</summary>
+          <ol>
+            <li>Point your browser's HTTP/HTTPS proxy to <code>127.0.0.1:8989</code>.</li>
+            <li>Download the Wapty Root CA certificate from <code>http://127.0.0.1:8080/ca.crt</code> (or click <strong>Download CA (.crt)</strong> in the UI header, or visit <code>http://wapty/ca.crt</code> through the proxy).</li>
+            <li>Import <code>wapty-ca.crt</code> into your browser's Authorities/Root CA trust store.</li>
+          </ol>
+          <div class="code-block">
+            <div class="code-block-header">
+              <span>Quick curl verification</span>
+              <button class="copy-btn" type="button">Copy</button>
+            </div>
+            <pre><code>curl -s http://127.0.0.1:8080/ca.crt -o /tmp/wapty-ca.crt
+curl -x http://127.0.0.1:8989 --cacert /tmp/wapty-ca.crt https://example.com</code></pre>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <!-- Human Tester Workspace (11 Tabs) -->
+    <section id="workspace" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker">Embedded Web UI</span>
+          <h2>11 focused tabs built for fast manual testing</h2>
+          <p>
+            Available at <code>http://127.0.0.1:8080</code> with a persistent Dark/Light theme, live multi-project SQLite switcher (<code>+ Project</code>), and one-click HAR / Markdown report / CA certificate exports.
+          </p>
+        </div>
+
+        <div class="workspace-grid">
+          <article class="feature-card">
+            <div class="feature-head">
+              <h3>HTTP History</h3>
+              <span class="pill pill-blue">Live SSE</span>
+            </div>
+            <p>Stream traffic live; filter by host, method, status, full-text SQLite query, In-scope, Hide static, Agent only, or Annotated. Inspect Pretty, Raw, Hex, Diff, inline images, or side-by-side Compare.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-head">
+              <h3>Intercept</h3>
+              <span class="pill pill-amber">Breakpoints</span>
+            </div>
+            <p>Toggle live interception for requests and responses, add conditional rules, edit raw HTTP in place with automatic <code>Content-Length</code> repair, Forward, Drop, Forward All, or Send to Repeater.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-head">
+              <h3>Repeater</h3>
+              <span class="pill pill-blue">Multi-Tab</span>
+            </div>
+            <p>Manual request crafting and replay with target bar (<code>scheme://host:port</code>), redirect toggle, optional History logging (<code>wapty:repeater</code>), Send to Fuzzer, and per-tab send history.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-head">
+              <h3>Fuzzer</h3>
+              <span class="pill pill-purple">§marker§</span>
+            </div>
+            <p>Parameterized sweeps using custom lists, built-in wordlists (<code>common-paths</code>, <code>sqli-basic</code>, <code>xss-basic</code>, <code>auth-bypass</code>), or number ranges with RPS limits and baseline diff highlighting.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-head">
+              <h3>Findings</h3>
+              <span class="pill pill-red">Evidence</span>
+            </div>
+            <p>Track vulnerabilities logged by you or your AI agent with severity/status filters, one-click <strong>Inspect #ID</strong> jumps to History evidence, and <strong>Send to Repeater</strong> for verification.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-head">
+              <h3>Site Map</h3>
+              <span class="pill pill-green">Discovery</span>
+            </div>
+            <p>Aggregated Host → Path tree with observed methods, status codes, hit counts, and query parameters — plus one-click <strong>+ Include Host</strong>, <strong>− Exclude Host</strong>, and Inspect.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-head">
+              <h3>Target Scope</h3>
+              <span class="pill pill-green">Rules</span>
+            </div>
+            <p>Ordered Include/Exclude rules supporting scheme, host globs (<code>*.example.com</code>), regex (<code>re:...</code>), path prefix, and a <strong>Record in-scope traffic only</strong> toggle to cut browser noise.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-head">
+              <h3>Match &amp; Replace</h3>
+              <span class="pill pill-amber">Rewrites</span>
+            </div>
+            <p>Persistent ordered literal or regex rewrite rules for request/response headers and bodies, plus one-click presets like <em>Strip CSP</em>, <em>Strip HSTS</em>, and <em>Inject Header</em>.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-head">
+              <h3>Decoder</h3>
+              <span class="pill pill-gray">Client-Side</span>
+            </div>
+            <p>Instant Base64, URL, HTML entities, Hex, Gzip (Base64), and JWT decoding/encoding with live byte counts, Copy Output, and <strong>Use Output as Input</strong> chaining.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-head">
+              <h3>WebSockets</h3>
+              <span class="pill pill-blue">Live Frames</span>
+            </div>
+            <p>Real-time capture and inspection of proxied <code>ws://</code> frames (client → server and server → client) with host/direction filters and pretty JSON or hex payload views.</p>
+          </article>
+
+          <article class="feature-card">
+            <div class="feature-head">
+              <h3>AI / MCP</h3>
+              <span class="pill pill-purple">Guardrails</span>
+            </div>
+            <p>Copyable MCP endpoint URL and client JSON snippets alongside live agent safety controls: scope enforcement, per-minute rate limits, and Intercept hold for mutating requests.</p>
+          </article>
+        </div>
+
+        <div class="shortcuts-banner" aria-label="Power user shortcuts">
+          <div class="shortcut-item">
+            <h4>Right-Click Context Menu</h4>
+            <p>Send to Repeater or Fuzzer, Compare with <code>#N</code>, Include/Exclude host in Scope, Copy URL, Copy as <code>curl</code>, or Highlight any History row.</p>
+          </div>
+          <div class="shortcut-item">
+            <h4>Keyboard Navigation</h4>
+            <p><kbd>↑</kbd> / <kbd>↓</kbd> steps through rows; <kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>Enter</kbd> Forwards, Sends, or Starts Fuzz; <kbd>Ctrl+Shift+Backspace</kbd> Drops.</p>
+          </div>
+          <div class="shortcut-item">
+            <h4>Live Project Isolation</h4>
+            <p>Switch engagements anytime from the header dropdown or pass <code>-project acme-audit</code>. Each project lives in its own <code>&lt;name&gt;.wapty.db</code> SQLite file.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Human + AI Workflow -->
+    <section id="human-ai" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker">Human + AI Workflow</span>
+          <h2>Drive the browser while your AI agent hunts alongside you</h2>
+          <p>
+            Connect Antigravity, Claude Code, Cursor, Codex, Gemini CLI, or custom scripts via Streamable HTTP or the stdio bridge. Every agent replay, annotation, Repeater tab, and Finding updates your Web UI in real time.
+          </p>
+        </div>
+
+        <div class="ai-layout">
+          <div data-tab-group="mcp-connect">
+            <div class="tabs-bar" role="tablist" aria-label="MCP connection options">
+              <button class="tab-btn active" role="tab" aria-selected="true" data-tab-target="http">Streamable HTTP</button>
+              <button class="tab-btn" role="tab" aria-selected="false" data-tab-target="claude">Claude Code</button>
+              <button class="tab-btn" role="tab" aria-selected="false" data-tab-target="stdio">Stdio Bridge (mcpServers)</button>
+            </div>
+
+            <div class="tab-pane active" data-tab-pane="http" role="tabpanel">
+              <div class="code-block">
+                <div class="code-block-header">
+                  <span>Streamable HTTP Endpoint (Recommended)</span>
+                  <button class="copy-btn" type="button">Copy</button>
+                </div>
+                <pre><code>http://127.0.0.1:8080/mcp</code></pre>
+              </div>
+              <p style="font-size:0.86rem;color:var(--text-muted);margin-top:10px;">
+                If Wapty is running with <code>-auth-token &lt;secret&gt;</code>, send <code>Authorization: Bearer &lt;secret&gt;</code> on MCP requests.
+              </p>
+            </div>
+
+            <div class="tab-pane" data-tab-pane="claude" role="tabpanel">
+              <div class="code-block">
+                <div class="code-block-header">
+                  <span>Claude Code CLI</span>
+                  <button class="copy-btn" type="button">Copy</button>
+                </div>
+                <pre><code>claude mcp add --transport http wapty http://127.0.0.1:8080/mcp</code></pre>
+              </div>
+            </div>
+
+            <div class="tab-pane" data-tab-pane="stdio" role="tabpanel">
+              <div class="code-block">
+                <div class="code-block-header">
+                  <span>Antigravity / Claude Desktop / Cursor / Codex / Gemini CLI</span>
+                  <button class="copy-btn" type="button">Copy</button>
+                </div>
+                <pre><code>{
+  "mcpServers": {
+    "wapty": {
+      "command": "/absolute/path/to/wapty",
+      "args": ["mcp", "-ui", "http://127.0.0.1:8080"]
+    }
+  }
+}</code></pre>
+              </div>
+              <p style="font-size:0.86rem;color:var(--text-muted);margin-top:10px;">
+                Using <code>-auth-token</code>? Pass <code>-token &lt;secret&gt;</code> in <code>args</code> or set <code>WAPTY_AUTH_TOKEN</code> in the MCP client <code>env</code>.
+              </p>
+            </div>
+          </div>
+
+          <aside class="guardrails-box" aria-label="Agent safety guardrails">
+            <h3>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+              </svg>
+              Built-In Agent Safety Guardrails
+            </h3>
+            <ul class="guardrail-list">
+              <li>
+                <strong>Enforce Target Scope (on by default)</strong>
+                <span>Blocks <code>replay_request</code> and <code>fuzz_request</code> to any host outside your configured Target Scope.</span>
+              </li>
+              <li>
+                <strong>Rate Limit (default 60 req/min)</strong>
+                <span>Caps active agent throughput to keep testing bounded and predictable.</span>
+              </li>
+              <li>
+                <strong>Hold Mutating Requests in Intercept</strong>
+                <span>Optionally pauses agent <code>POST</code>/<code>PUT</code>/<code>PATCH</code>/<code>DELETE</code> calls in your Intercept queue for manual approval.</span>
+              </li>
+              <li>
+                <strong>One-Click Header Kill Switch</strong>
+                <span>Flip <strong>AI: Active → AI: Read-Only</strong> anytime to freeze active requests while still allowing traffic analysis and annotations.</span>
+              </li>
+            </ul>
+          </aside>
+        </div>
+
+        <div class="prompts-grid" aria-label="Example human and AI prompts">
+          <div class="prompt-card">
+            <span class="pill pill-blue">Attack-Surface Triage</span>
+            <p>"Call <code>get_sitemap</code> and summarize the interesting API endpoints, auth mechanisms, and query parameters we've seen so far. Annotate state-changing or ID-based endpoints in History."</p>
+          </div>
+          <div class="prompt-card">
+            <span class="pill pill-red">Authorization / IDOR Check</span>
+            <p>"Replay request <code>#14</code> with the session header from <code>#22</code>, then call <code>diff_entries</code> on the two responses. If it leaks data, log a finding and stage a Repeater tab for me."</p>
+          </div>
+          <div class="prompt-card">
+            <span class="pill pill-purple">Bounded Path Fuzzing</span>
+            <p>"Use <code>fuzz_request</code> on <code>/api/v1/§path§</code> with the <code>common-paths</code> wordlist and report any interesting status or length deltas."</p>
+          </div>
+          <div class="prompt-card">
+            <span class="pill pill-green">Token Swap &amp; Reporting</span>
+            <p>"Add a Match &amp; Replace rule via <code>add_rewrite_rule</code> to inject my refreshed <code>Authorization</code> header, then make sure every confirmed finding links to evidence <code>RoundTripID</code>s."</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 13 MCP Tools -->
+    <section id="mcp-tools" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker">Model Context Protocol</span>
+          <h2>13 context-efficient MCP tools</h2>
+          <p>Designed to keep LLM context windows lean with server-side diffs, bounded queries, and explicit header/body size controls.</p>
+        </div>
+
+        <div class="filter-bar" role="group" aria-label="Filter MCP tools by category">
+          <button class="filter-btn active" type="button" data-tool-filter="all" aria-pressed="true">All (13)</button>
+          <button class="filter-btn" type="button" data-tool-filter="read" aria-pressed="false">Read (7)</button>
+          <button class="filter-btn" type="button" data-tool-filter="collab" aria-pressed="false">Collab (3)</button>
+          <button class="filter-btn" type="button" data-tool-filter="active" aria-pressed="false">Active · Guarded (3)</button>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Tool</th>
+                <th>Category</th>
+                <th>Purpose</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr data-tool-category="read">
+                <td><code>get_sitemap</code></td>
+                <td><span class="pill pill-blue">Read</span></td>
+                <td>Compact summary of observed hosts, paths, methods, status codes, and query parameters</td>
+              </tr>
+              <tr data-tool-category="read">
+                <td><code>search_history</code></td>
+                <td><span class="pill pill-blue">Read</span></td>
+                <td>Filter history by scope, host, method, status, tag, or substring with bounded results</td>
+              </tr>
+              <tr data-tool-category="read">
+                <td><code>get_entry</code></td>
+                <td><span class="pill pill-blue">Read</span></td>
+                <td>Fetch a <code>RoundTripID</code> with context-safe controls (<code>headers_only</code>, <code>max_body_bytes</code>, <code>original</code>/<code>edited</code>)</td>
+              </tr>
+              <tr data-tool-category="read">
+                <td><code>diff_entries</code></td>
+                <td><span class="pill pill-blue">Read</span></td>
+                <td>Compare two <code>RoundTripID</code>s server-side and return compact status, header, and unified body diffs</td>
+              </tr>
+              <tr data-tool-category="read">
+                <td><code>list_scope</code></td>
+                <td><span class="pill pill-blue">Read</span></td>
+                <td>List Target Scope rules and recording settings</td>
+              </tr>
+              <tr data-tool-category="read">
+                <td><code>list_findings</code></td>
+                <td><span class="pill pill-blue">Read</span></td>
+                <td>List human- and agent-reported findings (filterable by severity/status)</td>
+              </tr>
+              <tr data-tool-category="read">
+                <td><code>list_rewrite_rules</code></td>
+                <td><span class="pill pill-blue">Read</span></td>
+                <td>List configured Match &amp; Replace rules</td>
+              </tr>
+              <tr data-tool-category="collab">
+                <td><code>annotate_entry</code></td>
+                <td><span class="pill pill-purple">Collab</span></td>
+                <td>Attach tags, notes, and highlight colors to a History <code>RoundTripID</code> (live UI update)</td>
+              </tr>
+              <tr data-tool-category="collab">
+                <td><code>send_to_repeater</code></td>
+                <td><span class="pill pill-purple">Collab</span></td>
+                <td>Create a pre-populated Repeater tab in the Web UI for human inspection</td>
+              </tr>
+              <tr data-tool-category="collab">
+                <td><code>report_finding</code></td>
+                <td><span class="pill pill-purple">Collab</span></td>
+                <td>Record a finding linked to concrete evidence <code>RoundTripID</code>s (live UI update)</td>
+              </tr>
+              <tr data-tool-category="active">
+                <td><code>replay_request</code></td>
+                <td><span class="pill pill-amber">Active · Guarded</span></td>
+                <td>Replay a historical or crafted request with overrides; logged under <code>agent:&lt;name&gt;</code></td>
+              </tr>
+              <tr data-tool-category="active">
+                <td><code>fuzz_request</code></td>
+                <td><span class="pill pill-amber">Active · Guarded</span></td>
+                <td>Run a bounded, scope-locked <code>§marker§</code> fuzz sweep in a single tool call</td>
+              </tr>
+              <tr data-tool-category="active">
+                <td><code>add_rewrite_rule</code></td>
+                <td><span class="pill pill-amber">Active · Guarded</span></td>
+                <td>Add an ordered Match &amp; Replace rule for request/response headers or bodies</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Scriptable CLI & Server Flags -->
+    <section id="cli-flags" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker">Automation &amp; Operations</span>
+          <h2>Scriptable CLI &amp; server flags</h2>
+          <p>Every subcommand talks to a running Wapty instance (<code>-ui http://127.0.0.1:8080</code>) and supports <code>--json</code> for shell pipelines.</p>
+        </div>
+
+        <div class="two-col">
+          <div class="code-block">
+            <div class="code-block-header">
+              <span>CLI Subcommands</span>
+              <button class="copy-btn" type="button">Copy</button>
+            </div>
+            <pre><code># Launch an isolated Chrome profile wired to Wapty
+wapty browser https://target.example
+wapty browser -dry-run
+
+# Search and inspect captured traffic
+wapty history search -host example.com -query token --json
+wapty history get 12 --json
+
+# Inspect the aggregated site map
+wapty sitemap -in-scope --json
+
+# Replay a captured request with overrides
+wapty replay -from 12 -H "X-Test: 1" -body '{"role":"user"}' --json
+
+# Manage Target Scope
+wapty scope list --json
+wapty scope add -host '*.example.com' -path /api
+wapty scope add -exclude -host static.example.com
+
+# Record findings &amp; export reports
+wapty findings add -title "Missing Auth" -severity high -evidence 12,15
+wapty export har    &gt; session.har
+wapty export report &gt; report.md</code></pre>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Server Flag</th>
+                  <th>Default</th>
+                  <th>Description</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>-proxy-addr</code></td>
+                  <td><code>127.0.0.1:8989</code></td>
+                  <td>Listen address for the MITM HTTP/HTTPS &amp; WebSocket proxy</td>
+                </tr>
+                <tr>
+                  <td><code>-ui-addr</code></td>
+                  <td><code>127.0.0.1:8080</code></td>
+                  <td>Listen address for Web UI, <code>srpc</code> API, <code>/mcp</code>, and <code>/ca.crt</code></td>
+                </tr>
+                <tr>
+                  <td><code>-data-dir</code></td>
+                  <td><code>~/.wapty</code></td>
+                  <td>Directory for Root CA cert/key and SQLite project databases</td>
+                </tr>
+                <tr>
+                  <td><code>-project</code></td>
+                  <td><code>default</code></td>
+                  <td>Initial project DB (<code>history.db</code> or <code>&lt;name&gt;.wapty.db</code>)</td>
+                </tr>
+                <tr>
+                  <td><code>-auth-token</code></td>
+                  <td><code>$WAPTY_AUTH_TOKEN</code></td>
+                  <td>Optional bearer token protecting <code>/api/*</code> and <code>/mcp</code></td>
+                </tr>
+                <tr>
+                  <td><code>-dev-ui-dir</code></td>
+                  <td><em>(empty)</em></td>
+                  <td>Serve Web UI files from disk instead of embedded assets</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Development & Testing -->
+    <section id="dev" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker">Development &amp; Quality</span>
+          <h2>Tested end-to-end with Mage, Go, Lit &amp; Playwright</h2>
+          <p>All build, lint, unit, accessibility, and full-stack browser tests live in <code>magefile.go</code> and run in GitHub Actions.</p>
+        </div>
+
+        <div class="stack-pills">
+          <span class="pill pill-blue">Go 1.27+</span>
+          <span class="pill pill-gray">modernc.org/sqlite + sqlc</span>
+          <span class="pill pill-gray">srpc (JSON/SSE)</span>
+          <span class="pill pill-gray">Lit 3 + TypeScript</span>
+          <span class="pill pill-gray">axe-core a11y tests</span>
+          <span class="pill pill-gray">Playwright E2E</span>
+          <span class="pill pill-green">Apache-2.0 License</span>
+        </div>
+
+        <div class="code-block">
+          <div class="code-block-header">
+            <span>Mage Development Targets</span>
+            <button class="copy-btn" type="button">Copy</button>
+          </div>
+          <pre><code>go tool mage build     # Build embedded Web UI + ./bin/wapty binary
+go tool mage install   # Build embedded Web UI + install wapty into $PATH
+go tool mage test:go   # Go unit &amp; integration tests (-race) + go vet
+go tool mage lint      # golangci-lint
+go tool mage test:ui   # Lit component &amp; axe-core accessibility tests
+go tool mage test:e2e  # Playwright full-stack browser E2E suite
+go tool mage test      # Run everything (Go + Lit + Playwright E2E)</code></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent-bright)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+          <path d="M8 12l2.5 2.5L16 9" />
+        </svg>
+        <span><strong>Wapty</strong> · Open-source web security proxy (Apache-2.0)</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/empijei/web-proxy" target="_blank" rel="noopener noreferrer">Repository</a>
+        <a href="https://github.com/empijei/web-proxy/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+        <a href="https://github.com/empijei/web-proxy/actions" target="_blank" rel="noopener noreferrer">CI</a>
+        <a href="https://github.com/empijei/web-proxy/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">License</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

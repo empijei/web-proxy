@@ -15,14 +15,15 @@
 Requires **Go 1.27+** and **Node.js 20+**:
 
 ```bash
-go tool mage ui
-go build -o wapty ./cmd/wapty
+go tool mage build
 ```
+
+This builds the embedded Web UI (if needed) and compiles the binary to `./bin/wapty` (or run `go tool mage install` to install `wapty` into `GOBIN` / `GOPATH/bin`).
 
 ### 2. Start the proxy & Web UI
 
 ```bash
-./wapty
+./bin/wapty
 ```
 
 Wapty starts:
@@ -35,10 +36,10 @@ Wapty starts:
 In a second terminal, launch an isolated Chrome/Chromium window wired to Wapty's proxy and CA automatically:
 
 ```bash
-./wapty browser https://your-target.example
+./bin/wapty browser https://your-target.example
 ```
 
-> **Tip**: You can also click **Browser Cmd** in the Web UI header (`http://127.0.0.1:8080`) to copy the exact Chrome launch command with your CA's SPKI hash, or run `./wapty browser -dry-run` to preview it.
+> **Tip**: You can also click **Browser Cmd** in the Web UI header (`http://127.0.0.1:8080`) to copy the exact Chrome launch command with your CA's SPKI hash, or run `./bin/wapty browser -dry-run` to preview it.
 
 <details>
 <summary>Alternative: Manual browser / <code>curl</code> proxy &amp; CA setup</summary>
@@ -183,7 +184,7 @@ Every agent action shows up live in your Web UI:
 ## Server Flags & Security
 
 ```bash
-./wapty \
+./bin/wapty \
   -proxy-addr 127.0.0.1:8989 \
   -ui-addr    127.0.0.1:8080 \
   -data-dir   ~/.wapty \
@@ -249,8 +250,11 @@ Common workflows are defined in the root [`magefile.go`](magefile.go) (invoked v
 # List all available targets
 go tool mage -l
 
-# Build embedded Web UI + Go packages
+# Build embedded Web UI + ./bin/wapty binary (also default for `go tool mage`)
 go tool mage build
+
+# Build embedded Web UI + install wapty into GOBIN / GOPATH/bin
+go tool mage install
 
 # Run Go unit & integration tests (with -race) + go vet
 go tool mage test:go
