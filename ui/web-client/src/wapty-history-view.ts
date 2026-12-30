@@ -56,19 +56,49 @@ const STATUS_GROUPS = [
 ];
 
 const STATIC_EXT_RE =
-  /\.(?:js|mjs|css|map|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot)(?:$|\?)/i;
+  /\.(?:css(?:\.map)?|png|jpe?g|gif|webp|svg|ico|cur|bmp|tiff?|avif|heic|heif|mp3|wav|ogg|oga|opus|m4a|aac|flac|weba|midi?|mp4|m4v|webm|ogv|mov|avi|mkv|wmv|flv|woff2?|ttf|otf|eot)(?:$|\?)/i;
+
+const LEGACY_FONT_MIMES = new Set([
+  'application/font-woff',
+  'application/font-woff2',
+  'application/x-font-woff',
+  'application/x-font-ttf',
+  'application/x-font-otf',
+  'application/vnd.ms-fontobject',
+]);
 
 function isStaticAsset(m: HistoryMetadataResponse): boolean {
-  const ct = (m.ContentType || '').toLowerCase();
+  const method = (m.Method || '').toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD') {
+    return false;
+  }
+  if (m.RequestEdited || m.ResponseEdited) {
+    return false;
+  }
+  const st = m.StatusCode || 0;
+  if (
+    st >= 500 ||
+    st === 401 ||
+    st === 403 ||
+    (st >= 300 && st < 400 && st !== 304)
+  ) {
+    return false;
+  }
+  const ct = (m.ContentType || '').split(';')[0].trim().toLowerCase();
   if (
     ct.startsWith('image/') ||
+    ct.startsWith('audio/') ||
+    ct.startsWith('video/') ||
     ct.startsWith('font/') ||
-    ct.startsWith('text/css') ||
-    ct.includes('javascript')
+    ct === 'text/css' ||
+    LEGACY_FONT_MIMES.has(ct)
   ) {
     return true;
   }
-  return STATIC_EXT_RE.test(m.PathAndQuery || '');
+  if (ct === '' || ct === 'application/octet-stream') {
+    return STATIC_EXT_RE.test(m.PathAndQuery || '');
+  }
+  return false;
 }
 
 function formatTime(iso: string): string {
@@ -134,7 +164,7 @@ export class WaptyHistoryView extends LitElement {
 
   @state() private inScopeOnly = false;
 
-  @state() private hideStatic = false;
+  @state() private hideStatic = true;
 
   @state() private agentOnly = false;
 
@@ -630,7 +660,7 @@ export class WaptyHistoryView extends LitElement {
     this.statusFilter = '';
     this.queryFilter = '';
     this.inScopeOnly = false;
-    this.hideStatic = false;
+    this.hideStatic = true;
     this.agentOnly = false;
     this.annotatedOnly = false;
     this.searchResults = null;
@@ -906,7 +936,10 @@ export class WaptyHistoryView extends LitElement {
           />
           In-scope only
         </label>
-        <label class="check">
+        <label
+          class="check"
+          title="Hide images, CSS, audio, video, and fonts (JavaScript and API traffic stay visible)"
+        >
           <input
             type="checkbox"
             .checked=${this.hideStatic}

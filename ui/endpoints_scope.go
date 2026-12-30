@@ -69,6 +69,7 @@ type (
 	ScopeListResponse struct {
 		Rules             []ScopeRule
 		RecordInScopeOnly bool
+		SkipStaticAssets  bool
 	}
 
 	// ScopeAddRequest creates a new scope rule.
@@ -102,12 +103,15 @@ type (
 	ScopeToggleResponse struct{}
 
 	// ScopeSettingsRequest updates global scope behavior.
+	// Nil fields leave the corresponding setting unchanged.
 	ScopeSettingsRequest struct {
-		RecordInScopeOnly bool
+		RecordInScopeOnly *bool `json:"RecordInScopeOnly,omitempty"`
+		SkipStaticAssets  *bool `json:"SkipStaticAssets,omitempty"`
 	}
 
 	// ScopeSettingsResponse returns the updated settings.
 	ScopeSettingsResponse struct {
 		RecordInScopeOnly bool
+		SkipStaticAssets  bool
 	}
 )

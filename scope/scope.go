@@ -30,6 +30,7 @@ type Manager struct {
 	rules []compiledRule
 
 	recordInScopeOnly atomic.Bool
+	skipStaticAssets  atomic.Bool
 }
 
 // NewManager initializes the scope schema on db and loads existing rules.
@@ -40,6 +41,7 @@ func NewManager(ctx context.Context, db *sql.DB) (*Manager, error) {
 	m := &Manager{
 		queries: scopedb.New(db),
 	}
+	m.skipStaticAssets.Store(true)
 	if err := m.reload(ctx); err != nil {
 		return nil, err
 	}
@@ -276,12 +278,23 @@ func (m *Manager) SetRecordInScopeOnly(v bool) {
 	m.recordInScopeOnly.Store(v)
 }
 
+// SkipStaticAssets reports whether non-security static media/CSS assets skip history recording.
+func (m *Manager) SkipStaticAssets() bool {
+	return m.skipStaticAssets.Load()
+}
+
+// SetSkipStaticAssets configures whether non-security static media/CSS assets skip history recording.
+func (m *Manager) SetSkipStaticAssets(v bool) {
+	m.skipStaticAssets.Store(v)
+}
+
 // RegisterAPI registers all target scope endpoints on mux.
 func (m *Manager) RegisterAPI(mux srpc.Mux) {
 	ui.ScopeListEP.Register(mux, func(_ context.Context, _ ui.ScopeListRequest) (ui.ScopeListResponse, error) {
 		return ui.ScopeListResponse{
 			Rules:             m.List(),
 			RecordInScopeOnly: m.RecordInScopeOnly(),
+			SkipStaticAssets:  m.SkipStaticAssets(),
 		}, nil
 	})
 
@@ -308,9 +321,15 @@ func (m *Manager) RegisterAPI(mux srpc.Mux) {
 	})
 
 	ui.ScopeSettingsEP.Register(mux, func(_ context.Context, req ui.ScopeSettingsRequest) (ui.ScopeSettingsResponse, error) {
-		m.SetRecordInScopeOnly(req.RecordInScopeOnly)
+		if req.RecordInScopeOnly != nil {
+			m.SetRecordInScopeOnly(*req.RecordInScopeOnly)
+		}
+		if req.SkipStaticAssets != nil {
+			m.SetSkipStaticAssets(*req.SkipStaticAssets)
+		}
 		return ui.ScopeSettingsResponse{
 			RecordInScopeOnly: m.RecordInScopeOnly(),
+			SkipStaticAssets:  m.SkipStaticAssets(),
 		}, nil
 	})
 }

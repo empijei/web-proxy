@@ -93,10 +93,24 @@ func TestScopeAPI(t *testing.T) {
 	added := a.Do(addRPC(ctx, ui.ScopeAddRequest{HostPattern: "example.com"}))
 	a.Is("example.com", added.Rule.HostPattern)
 
-	_ = a.Do(settingsRPC(ctx, ui.ScopeSettingsRequest{RecordInScopeOnly: true}))
+	// SkipStaticAssets defaults to true.
+	initial := a.Do(listRPC(ctx, ui.ScopeListRequest{}))
+	a.Is(false, initial.RecordInScopeOnly)
+	a.Is(true, initial.SkipStaticAssets)
+
+	// Updating RecordInScopeOnly leaves SkipStaticAssets untouched.
+	recOnly := true
+	_ = a.Do(settingsRPC(ctx, ui.ScopeSettingsRequest{RecordInScopeOnly: &recOnly}))
 	listed := a.Do(listRPC(ctx, ui.ScopeListRequest{}))
 	a.Is(1, len(listed.Rules))
 	a.Is(true, listed.RecordInScopeOnly)
+	a.Is(true, listed.SkipStaticAssets)
+
+	// Updating SkipStaticAssets leaves RecordInScopeOnly untouched.
+	skipStatic := false
+	updated := a.Do(settingsRPC(ctx, ui.ScopeSettingsRequest{SkipStaticAssets: &skipStatic}))
+	a.Is(true, updated.RecordInScopeOnly)
+	a.Is(false, updated.SkipStaticAssets)
 
 	_ = a.Do(toggleRPC(ctx, ui.ScopeToggleRequest{ID: added.Rule.ID, Enabled: false}))
 	a.Is(false, a.Do(listRPC(ctx, ui.ScopeListRequest{})).Rules[0].Enabled)

@@ -20,6 +20,7 @@ export interface ScopeRule {
 export interface ScopeListResponse {
   Rules: ScopeRule[];
   RecordInScopeOnly: boolean;
+  SkipStaticAssets: boolean;
 }
 
 export interface ScopeAddRequest {
@@ -43,11 +44,13 @@ export interface ScopeToggleRequest {
 }
 
 export interface ScopeSettingsRequest {
-  RecordInScopeOnly: boolean;
+  RecordInScopeOnly?: boolean;
+  SkipStaticAssets?: boolean;
 }
 
 export interface ScopeSettingsResponse {
   RecordInScopeOnly: boolean;
+  SkipStaticAssets: boolean;
 }
 
 export const listScope = RemoteJSONEndpoint<

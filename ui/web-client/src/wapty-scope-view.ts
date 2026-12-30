@@ -13,6 +13,7 @@ import {
 export interface ScopeChangeDetail {
   rules: ScopeRule[];
   recordInScopeOnly: boolean;
+  skipStaticAssets: boolean;
 }
 
 @customElement('wapty-scope-view')
@@ -22,6 +23,8 @@ export class WaptyScopeView extends LitElement {
   @state() private rules: ScopeRule[] = [];
 
   @state() private recordInScopeOnly = false;
+
+  @state() private skipStaticAssets = true;
 
   @state() private exclude = false;
 
@@ -196,6 +199,7 @@ export class WaptyScopeView extends LitElement {
         detail: {
           rules: this.rules,
           recordInScopeOnly: this.recordInScopeOnly,
+          skipStaticAssets: this.skipStaticAssets,
         },
         bubbles: true,
         composed: true,
@@ -209,6 +213,8 @@ export class WaptyScopeView extends LitElement {
       const res = await listScope({});
       this.rules = res.Rules || [];
       this.recordInScopeOnly = Boolean(res.RecordInScopeOnly);
+      this.skipStaticAssets =
+        res.SkipStaticAssets === undefined ? true : Boolean(res.SkipStaticAssets);
       this._emitChange();
     } catch (err) {
       this.errorMsg =
@@ -263,6 +269,21 @@ export class WaptyScopeView extends LitElement {
     try {
       const res = await updateScopeSettings({ RecordInScopeOnly: checked });
       this.recordInScopeOnly = res.RecordInScopeOnly;
+      this.skipStaticAssets = res.SkipStaticAssets;
+      this._emitChange();
+    } catch (err) {
+      this.errorMsg =
+        err instanceof Error ? err.message : 'Failed to update scope setting';
+    }
+  }
+
+  private async _onSkipStaticChange(e: Event) {
+    const checked = (e.target as HTMLInputElement).checked;
+    this.errorMsg = '';
+    try {
+      const res = await updateScopeSettings({ SkipStaticAssets: checked });
+      this.recordInScopeOnly = res.RecordInScopeOnly;
+      this.skipStaticAssets = res.SkipStaticAssets;
       this._emitChange();
     } catch (err) {
       this.errorMsg =
@@ -290,6 +311,19 @@ export class WaptyScopeView extends LitElement {
         <span>
           <strong>Record in-scope traffic only</strong> — skip storing
           out-of-scope requests in SQLite history
+        </span>
+      </label>
+
+      <label class="settings-row">
+        <input
+          type="checkbox"
+          .checked=${this.skipStaticAssets}
+          @change=${this._onSkipStaticChange}
+        />
+        <span>
+          <strong>Skip storing static media &amp; CSS</strong> — skip storing
+          images, CSS, audio, video, and fonts in SQLite history (on by default;
+          JavaScript, API traffic, errors, and edited messages are still stored)
         </span>
       </label>
 

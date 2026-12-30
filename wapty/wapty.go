@@ -217,6 +217,7 @@ func (h *sessionHub) openSession(runCtx context.Context, project string) (*activ
 		return nil, 0, fmt.Errorf("create history recorder: %w", err)
 	}
 	rec.SetScope(sm.InScope, sm.RecordInScopeOnly)
+	rec.SetSkipStaticAssets(sm.SkipStaticAssets)
 
 	lastID, err := rec.LastID(sessCtx)
 	if err != nil {

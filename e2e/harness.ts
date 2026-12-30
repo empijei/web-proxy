@@ -103,6 +103,21 @@ export class WaptySession {
           res.end('restarted-ok');
           return;
         }
+        if (urlPath.startsWith('/static/theme.css')) {
+          res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8' });
+          res.end('body { color: #0f172a; }');
+          return;
+        }
+        if (urlPath.startsWith('/static/logo.png')) {
+          res.writeHead(200, { 'Content-Type': 'image/png' });
+          res.end('fake-png-bytes');
+          return;
+        }
+        if (urlPath.startsWith('/static/bundle.js')) {
+          res.writeHead(200, { 'Content-Type': 'application/javascript' });
+          res.end('console.log("wapty-e2e");');
+          return;
+        }
         res.writeHead(200, { 'Content-Type': 'text/plain' });
         res.end(`ok:${urlPath}`);
       });

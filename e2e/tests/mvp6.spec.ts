@@ -65,7 +65,8 @@ test.describe('Wapty MVP 6 — Daily-Driver Polish, Diffing, Projects, WebSocket
   }) => {
     await page.goto(session.uiURL);
 
-    // 1. Send 3 requests: an API POST, a plain GET, and a static .js asset.
+    // 1. Send API POST, plain GET, JS bundle, plus CSS/image assets.
+    // By default, CSS and images are NOT stored in Wapty state, while JS IS stored.
     await session.sendProxiedRequest({
       method: 'POST',
       path: '/api/widgets',
@@ -80,18 +81,46 @@ test.describe('Wapty MVP 6 — Daily-Driver Polish, Diffing, Projects, WebSocket
       method: 'GET',
       path: '/static/bundle.js',
     });
+    const cssResp = await session.sendProxiedRequest({
+      method: 'GET',
+      path: '/static/theme.css',
+    });
+    expect(cssResp.statusCode).toBe(200);
+    const pngResp = await session.sendProxiedRequest({
+      method: 'GET',
+      path: '/static/logo.png',
+    });
+    expect(pngResp.statusCode).toBe(200);
 
     const histView = page.locator('wapty-history-view');
     const histRows = histView.locator('wtk-table tbody tr');
     await expect(histRows).toHaveCount(3);
+    await expect(histView.locator('wtk-table')).toContainText('/static/bundle.js');
+    await expect(histView.locator('wtk-table')).not.toContainText('/static/theme.css');
+    await expect(histView.locator('wtk-table')).not.toContainText('/static/logo.png');
 
-    // 2. Toggle "Hide static" filter chip -> hides /static/bundle.js.
-    await histView.getByLabel('Hide static').check();
-    await expect(histRows).toHaveCount(2);
-    await expect(histView.locator('wtk-table')).not.toContainText(
-      '/static/bundle.js',
-    );
+    // 2. Disable "Skip storing static media & CSS" in Target Scope, fetch CSS again,
+    // and verify the default-ON "Hide static" History filter hides it until unchecked.
+    await page.getByRole('tab', { name: 'Target Scope' }).click();
+    const skipStaticCheckbox = page
+      .locator('wapty-scope-view')
+      .getByLabel(/Skip storing static media/);
+    await expect(skipStaticCheckbox).toBeChecked();
+    await skipStaticCheckbox.uncheck();
+
+    await page.getByRole('tab', { name: 'HTTP History' }).click();
+    await expect(histView.getByLabel('Hide static')).toBeChecked();
+
+    await session.sendProxiedRequest({
+      method: 'GET',
+      path: '/static/theme.css',
+    });
+    // Still hidden while "Hide static" is checked by default.
+    await expect(histRows).toHaveCount(3);
     await histView.getByLabel('Hide static').uncheck();
+    await expect(histRows).toHaveCount(4);
+    await expect(histView.locator('wtk-table')).toContainText('/static/theme.css');
+    await histView.getByLabel('Hide static').check();
     await expect(histRows).toHaveCount(3);
 
     // 3. Compare entry #1 and #2 via Compare button & inspect Hex mode.

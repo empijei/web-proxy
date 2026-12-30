@@ -593,6 +593,7 @@ func (s *Server) toolListScope() toolCallResult {
 	return okJSON(ui.ScopeListResponse{
 		Rules:             s.scope.List(),
 		RecordInScopeOnly: s.scope.RecordInScopeOnly(),
+		SkipStaticAssets:  s.scope.SkipStaticAssets(),
 	})
 }
 

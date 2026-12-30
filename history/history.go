@@ -148,6 +148,17 @@ type skipRecordKeyType struct{}
 
 var skipRecordKey = proxy.RoundTripKey[skipRecordKeyType, bool]{}
 
+type pendingRecord struct {
+	meta          ui.HistoryMetadataResponse
+	origReq       string
+	editedReq     string
+	requestEdited bool
+}
+
+type pendingRecordKeyType struct{}
+
+var pendingRecordKey = proxy.RoundTripKey[pendingRecordKeyType, *pendingRecord]{}
+
 // Recorder allows to record proxy history backed by SQLite.
 type Recorder struct {
 	now   func() time.Time
@@ -158,6 +169,7 @@ type Recorder struct {
 	mu                sync.RWMutex
 	scopeCheck        func(scheme, host, reqPath string) bool
 	recordInScopeOnly func() bool
+	skipStaticAssets  func() bool
 	generateEvts      atomic.Bool
 	evt               chan Entry
 }
@@ -168,6 +180,25 @@ func (r *Recorder) SetScope(check func(scheme, host, reqPath string) bool, recor
 	r.scopeCheck = check
 	r.recordInScopeOnly = recordInScopeOnly
 	r.mu.Unlock()
+}
+
+// SetSkipStaticAssets configures a predicate controlling whether non-security
+// static assets (images, CSS, audio, video, fonts) are skipped from SQLite
+// history recording. When nil, static assets are skipped by default.
+func (r *Recorder) SetSkipStaticAssets(skip func() bool) {
+	r.mu.Lock()
+	r.skipStaticAssets = skip
+	r.mu.Unlock()
+}
+
+func (r *Recorder) shouldSkipStaticAssets() bool {
+	r.mu.RLock()
+	fn := r.skipStaticAssets
+	r.mu.RUnlock()
+	if fn == nil {
+		return true
+	}
+	return fn()
 }
 
 // NewRecorder constructs a new recorder backed by db and initializes the schema if needed.
@@ -537,7 +568,6 @@ func (r *Recorder) onReq(ri proxy.RequestInterceptor) proxy.RequestInterceptor {
 			}
 		}
 
-		ctx := context.WithoutCancel(req.Context())
 		var qs string
 		if req.URL.RawQuery != "" {
 			qs = "?"
@@ -557,22 +587,11 @@ func (r *Recorder) onReq(ri proxy.RequestInterceptor) proxy.RequestInterceptor {
 			l.Errorf("Cannot dump request: %q: %v", overViewString(meta), err)
 		}
 
-		id := int64(rt.ID) //nolint:gosec // If we have more than maxint64 requests we have bigger issues.
-		r.mu.Lock()
-		err = r.queries.InsertRequest(ctx, historydb.InsertRequestParams{
-			ID:              id,
-			Scheme:          meta.Scheme,
-			Host:            meta.Host,
-			Method:          meta.Method,
-			PathAndQuery:    meta.PathAndQuery,
-			StartedAt:       meta.StartedAt,
-			ProxyName:       meta.ProxyName,
-			OriginalRequest: string(buf),
-		})
-		r.mu.Unlock()
-		if err != nil {
-			l.Errorf("Cannot store request: %q: %v", overViewString(meta), err)
+		pr := &pendingRecord{
+			meta:    meta,
+			origReq: string(buf),
 		}
+		pendingRecordKey.Set(rt, pr)
 
 		resp := ri(rt, req)
 
@@ -585,15 +604,8 @@ func (r *Recorder) onReq(ri proxy.RequestInterceptor) proxy.RequestInterceptor {
 			buf = nil
 			l.Errorf("Cannot dump modified request: %q: %v", overViewString(meta), err)
 		}
-		r.mu.Lock()
-		err = r.queries.UpdateEditedRequest(ctx, historydb.UpdateEditedRequestParams{
-			EditedRequest: string(buf),
-			ID:            id,
-		})
-		r.mu.Unlock()
-		if err != nil {
-			l.Errorf("Cannot store modified request: %q: %v", overViewString(meta), err)
-		}
+		pr.editedReq = string(buf)
+		pr.requestEdited = true
 		return resp
 	}
 }
@@ -607,64 +619,121 @@ func (r *Recorder) onResp(ri proxy.ResponseInterceptor) proxy.ResponseIntercepto
 			ri(rt, resp)
 			return
 		}
+		pr, ok := pendingRecordKey.Get(rt)
+		if !ok || pr == nil {
+			ri(rt, resp)
+			return
+		}
+
+		contentType := resp.Header.Get("Content-Type")
+		statusCode := resp.StatusCode
+		skipStatic := r.shouldSkipStaticAssets() &&
+			!pr.requestEdited &&
+			IsNonSecurityAsset(pr.meta.Method, pr.meta.PathAndQuery, contentType, statusCode)
+		if skipStatic {
+			ri(rt, resp)
+			if !rt.ResponseEdited {
+				return
+			}
+			// Response was explicitly modified (e.g. Match & Replace or Intercept);
+			// fall through and record it so edited traffic is never silently lost.
+		}
 
 		ctx := context.Background()
 		if resp.Request != nil {
 			ctx = context.WithoutCancel(resp.Request.Context())
 		}
 
-		buf, err := dumpResponseBounded(resp)
-		if err != nil {
-			buf = nil
-			l.Errorf("Cannot dump response for roundtrip %d: %v", rt.ID, err)
+		var origResp string
+		if !skipStatic {
+			buf, err := dumpResponseBounded(resp)
+			if err != nil {
+				buf = nil
+				l.Errorf("Cannot dump response for roundtrip %d: %v", rt.ID, err)
+			}
+			origResp = string(buf)
+			ri(rt, resp)
 		}
 
-		id := int64(rt.ID) //nolint:gosec // If we have more than maxint64 requests we have bigger issues.
-		r.mu.Lock()
+		var editedResp string
+		if rt.ResponseEdited {
+			buf, err := dumpResponseBounded(resp)
+			if err != nil {
+				buf = nil
+				l.Errorf("Cannot dump modified response for roundtrip %d: %v", rt.ID, err)
+			}
+			editedResp = string(buf)
+			if skipStatic {
+				origResp = editedResp
+			}
+		}
+
+		r.persistCompleted(ctx, rt.ID, pr, statusCode, contentType, origResp, editedResp, rt.ResponseEdited)
+	}
+}
+
+func (r *Recorder) persistCompleted(
+	ctx context.Context,
+	rtID ui.RoundTripID,
+	pr *pendingRecord,
+	statusCode int,
+	contentType, origResp, editedResp string,
+	respEdited bool,
+) {
+	id := int64(rtID) //nolint:gosec // If we have more than maxint64 requests we have bigger issues.
+	r.mu.Lock()
+	err := r.queries.InsertRequest(ctx, historydb.InsertRequestParams{
+		ID:              id,
+		Scheme:          pr.meta.Scheme,
+		Host:            pr.meta.Host,
+		Method:          pr.meta.Method,
+		PathAndQuery:    pr.meta.PathAndQuery,
+		StartedAt:       pr.meta.StartedAt,
+		ProxyName:       pr.meta.ProxyName,
+		OriginalRequest: pr.origReq,
+	})
+	if err == nil && pr.requestEdited {
+		err = r.queries.UpdateEditedRequest(ctx, historydb.UpdateEditedRequestParams{
+			EditedRequest: pr.editedReq,
+			ID:            id,
+		})
+	}
+	if err == nil {
 		err = r.queries.UpdateResponse(ctx, historydb.UpdateResponseParams{
-			StatusCode:       int64(resp.StatusCode),
-			ContentType:      resp.Header.Get("Content-Type"),
-			OriginalResponse: string(buf),
+			StatusCode:       int64(statusCode),
+			ContentType:      contentType,
+			OriginalResponse: origResp,
 			ID:               id,
 		})
-		r.mu.Unlock()
-		if err != nil {
-			l.Errorf("Cannot store response for roundtrip %d: %v", rt.ID, err)
-		}
-
-		if r.generateEvts.Load() {
-			defer func() {
-				row, err := r.queries.GetEntry(ctx, id)
-				if err != nil {
-					l.Errorf("Cannot load recorded history entry %d: %v", rt.ID, err)
-					return
-				}
-				select {
-				case r.evt <- entryFromDB(row):
-				case <-r.close:
-				}
-			}()
-		}
-
-		ri(rt, resp)
-
-		if !rt.ResponseEdited {
-			return
-		}
-		buf, err = dumpResponseBounded(resp)
-		if err != nil {
-			buf = nil
-			l.Errorf("Cannot dump modified response for roundtrip %d: %v", rt.ID, err)
-		}
-
-		r.mu.Lock()
+	}
+	if err == nil && respEdited {
 		err = r.queries.UpdateEditedResponse(ctx, historydb.UpdateEditedResponseParams{
-			EditedResponse: string(buf),
+			EditedResponse: editedResp,
 			ID:             id,
 		})
-		r.mu.Unlock()
-		if err != nil {
-			l.Errorf("Cannot store modified response for roundtrip %d: %v", rt.ID, err)
+	}
+	r.mu.Unlock()
+	if err != nil {
+		l.Errorf("Cannot store history entry for roundtrip %d: %v", rtID, err)
+		return
+	}
+
+	if r.generateEvts.Load() {
+		meta := pr.meta
+		meta.StatusCode = statusCode
+		meta.ContentType = contentType
+		meta.RequestEdited = pr.requestEdited
+		meta.ResponseEdited = respEdited
+		entry := Entry{
+			Metadata:         meta,
+			originalRequest:  pr.origReq,
+			editedRequest:    pr.editedReq,
+			originalResponse: origResp,
+			editedResponse:   editedResp,
+		}
+		select {
+		case r.evt <- entry:
+		case <-r.close:
 		}
 	}
 }

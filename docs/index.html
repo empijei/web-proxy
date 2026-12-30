@@ -416,7 +416,7 @@ curl -x http://127.0.0.1:8989 --cacert /tmp/wapty-ca.crt https://example.com</co
               <h3>HTTP History</h3>
               <span class="pill pill-blue">Live SSE</span>
             </div>
-            <p>Stream traffic live; filter by host, method, status, full-text SQLite query, In-scope, Hide static, Agent only, or Annotated. Inspect Pretty, Raw, Hex, Diff, inline images, or side-by-side Compare.</p>
+            <p>Stream traffic live; filter by host, method, status, full-text SQLite query, In-scope, Hide static (on by default for images, CSS, audio, video, and fonts), Agent only, or Annotated. Inspect Pretty, Raw, Hex, Diff, inline images, or side-by-side Compare.</p>
           </article>
 
           <article class="feature-card">
@@ -464,7 +464,7 @@ curl -x http://127.0.0.1:8989 --cacert /tmp/wapty-ca.crt https://example.com</co
               <h3>Target Scope</h3>
               <span class="pill pill-green">Rules</span>
             </div>
-            <p>Ordered Include/Exclude rules supporting scheme, host globs (<code>*.example.com</code>), regex (<code>re:...</code>), path prefix, and a <strong>Record in-scope traffic only</strong> toggle to cut browser noise.</p>
+            <p>Ordered Include/Exclude rules supporting scheme, host globs (<code>*.example.com</code>), regex (<code>re:...</code>), path prefix, plus <strong>Record in-scope traffic only</strong> and <strong>Skip storing static media &amp; CSS</strong> (on by default).</p>
           </article>
 
           <article class="feature-card">
